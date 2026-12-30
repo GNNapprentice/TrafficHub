@@ -1,102 +1,127 @@
 # TrafficHub
 
-Which trips could have produced a sequence of traffic snapshots? TrafficHub takes a road graph, assigns two to eight junctions as origins and destinations, simulates trips and estimates a square demand matrix from vehicle counts on directed links.
+**Estimate travel demand from traffic snapshots, then replay the estimate in SUMO.**
 
-## Open the app
+TrafficHub is a research workbench for origin–destination (OD) estimation. Choose a road network, simulate trips, and ask which demand matrices could explain the vehicles observed on each directed link. Compare models on unseen scenarios, inspect individual replays and test how a road closure or a new connection changes traffic.
 
-The local workspace uses Python 3.11, FastAPI, NetworkX, NumPy, PyTorch, Eclipse SUMO, React, TypeScript, MapLibre and Vite. On a Mac with uv and npm available, double-click **TrafficHub.command**. For a manual setup from the repository root use the commands below.
+[Quick start](#quick-start) · [Experiment design](#experiment-design) · [Results](docs/RESULTS.md) · [Deployment](docs/DEPLOY.md) · [Research notes](docs/LITERATURE.md)
+
+## Why replay matters
+
+Two estimates can rank differently depending on whether the goal is to recover trip counts or reproduce the traffic those trips generate. In the [recorded Arbon study](results/arbon.json), the graph model recovered demand more accurately. Ridge produced a closer match to observed traffic.
+
+| Arbon · Micro · 15 s inputs | OD MAE, trips per pair ↓ | Replay MAE, vehicles per link per snapshot ↓ |
+|---|---:|---:|
+| Ridge | 8.58 | **0.2672** |
+| ST-GNN | **7.82** | 0.2722 |
+| True demand with new departures | — | 0.2659 |
+
+These are historical results from 64 training and 16 held-out simulations on 110 observed links. Each case used one fresh replay seed. The small differences warrant replication across seeds and networks. [Full benchmark and refit results](docs/RESULTS.md)
+
+## Quick start
+
+Use Python 3.11, Node.js 24 and npm. The pinned Python dependencies include Eclipse SUMO and its network converter. From the repository root on macOS or Linux, run
 
 ```sh
 python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-(cd web && npm ci && node --test impact.test.mjs && npm run build)
+sumo --version
+netconvert --version
+(cd web && npm ci && npm run build)
 python -m odlab.launch
 ```
 
-Keep the terminal open. The app binds to loopback and stores results under `.runs/`. A dedicated worker handles one training study at a time. This local service has no account system. Keep it off the public internet.
+The launcher opens a local browser tab and prints its address. Leave the terminal running. Press Ctrl+C to stop. On macOS with uv and npm installed, **TrafficHub.command** provides a shortcut.
 
-1. **Network** starts with Arbon, Switzerland. Drag to pan and zoom to inspect links. Select a zone letter in the inspector and click a node to relocate a connector. For a new area, center the map using latitude and longitude and crop a small neighborhood. Live crops contact OpenStreetMap and Overpass. The presets work offline.
-2. **Simulation** lets you run Micro or Meso, inspect a timeline and export a SUMO project ZIP. Free flow is a separate constant-speed approximation. ZIP exports of that mode use microscopic SUMO.
-3. **Experiments** trains on two nested sample sizes. Each model sees identical test cases at each cadence. The reference charts below the selected study use the synthetic Westbank grid.
-4. **Inference** compares requested counts, estimated counts and signed residuals for held-out cases. For diffusion, inspect eight individual draws or the mean of 32. Download the study JSON to audit scores and seeds.
+### First experiment
 
-## Workspace and model lifecycle
+1. In **Network**, open Arbon or Westbank. Choose the junctions that represent trip origins and destinations. Save a draft revision to keep the graph and settings.
+2. In **Simulation**, try Free flow for a fast check or Micro for SUMO vehicle playback. Set demand to 180, duration to 600 seconds and interval to 15 seconds. Run the scenario and inspect the 40 observations. Export a SUMO project ZIP to inspect the converted network. Free flow exports use Micro.
+3. In **Experiments**, start with 13 training and 3 held-out cases. Leave neural models off for a quick baseline. The console compares 6 and 13 training cases on the same three unseen scenarios. This small run checks the workflow. Use more cases and seeds for research.
+4. In **Inference**, select a model and a case or draw one at random. Compare the OD matrices, scrub the observed and predicted SUMO replays together, and locate the largest link errors. Export the study JSON to retain predictions and seeds.
+5. Reopen a study from **Library**. For a saved neural fit, choose **New simulation** and supply an unused seed to test its checkpoint. Back up the entire `.runs/` directory to retain datasets, weights, drafts and results.
 
-- In **Network**, name your work and select **Save draft revision** each time you want a snapshot. Expand **Library** to open a previous draft or completed study. A draft stores the network and study controls. Counterfactual edits have their own JSON download. Names are labels and can repeat. All saved data stays on the worker in `.runs/`. Back up that entire directory to retain training data and weights.
-- In **Road inspector**, select a directed link from the map or list. Set speed, one to six lanes and a signal at its downstream junction. SUMO generates the signal program. New zone connectors can be moved by clicking a junction. Fixed-route training accepts 140 active links.
-- In **Simulation**, Micro and Meso support a seeded truck probability and periodic SUMO rerouting. A truck is 10 m long and capped at 25 m/s. Adaptive studies use up to 200 directed links and monitor every link since trips may leave nominal paths. Static route features remain an approximation. Use fixed routes for temporary incident diversions.
-- In **Inference**, choose a new ST-GNN or diffusion fit and expand **New simulation**. Select an unseen seed. The worker reloads the exact fit for that model, dataset size and cadence, draws a scenario at the configured demand, reconstructs the OD matrix and scores a fresh traffic replay. Old studies remain readable without weights.
-- **Transfer** fits route ridge from two saved datasets with matching engine, duration, demand center, vehicle mix and routing. It uses the smaller training size and compares against up to eight held-out target cases at 5 s cadence. No target labels enter the source fit. Differences in network size or zone count change the OD distribution. The learned neural encoders are specific to their source network.
-- The [small SUMO transfer check](results/transfer-smoke.json) used independent training and test cases. Its four test cases validate the comparison path only.
+## Network and parameter limits
 
-## What is measured
+A **junction** is a graph vertex. A **zone** is a selected junction where trips can begin or end. Arbon has 383 vertices and 755 directed roads. Choosing four zones gives 12 ordered OD pairs. Choosing ten gives 90, without changing the road geometry.
 
-Each label is a vector of N × (N − 1) requested trip counts, row-major with the diagonal omitted. Total trips range from half to 1.5 times the chosen center. OD proportions follow a symmetric Dirichlet distribution with concentration 1.5 per pair. Departures are shuffled within the first three quarters of the simulation. Routing uses one fastest nominal path per pair.
+| Control | Accepted values |
+|---|---|
+| OpenStreetMap crop | Up to 0.06° per side, within ±85° latitude |
+| Graph | 2–4,000 vertices, 2–10,000 directed roads |
+| OD zones | 2–26 distinct, mutually reachable junctions |
+| Road | 1–12 lanes, nominal speed 1–60 m/s, downstream signal toggle |
+| Engine | Free flow, SUMO Micro or SUMO Meso |
+| Duration and interval | 60–3,600 s duration, 1 s through the full duration per snapshot |
+| Requested trips or training demand center | 1–2,000 |
+| SUMO fleet and routing | 0–100% trucks, 0 for fixed routes or 1–3,600 s between rerouting checks |
+| Scenario or study seed | 0–10,000,000 |
+| Training and test cases | 4–512 training, 1–64 held out |
 
-A snapshot counts vehicles present on each link at a particular time. Internal SUMO junction edges are excluded. The learner observes the union of nominal route links for fixed routes, or every link for adaptive routes. The first observation is at 5 seconds. Coarser observations subsample that same simulation. Cases at the start of the seeded dataset are held out before fitting, normalization or training. Mean and ridge provide baselines. The graph model combines incoming-neighbor messages with a temporal convolution. Conditional diffusion uses a graph encoder and denoises standardized OD vectors.
+Time and count controls accept whole numbers. Sampling starts at one full interval and discards any partial interval at the end. A 67-second run sampled every 7 seconds produces nine snapshots through second 63.
 
-The models learn network-specific estimates. Distinct OD matrices can yield similar observations. The samples have no calibration guarantee. New neural studies save weights and input normalization locally for fresh simulation on the same network. External sensor uploads remain unsupported.
+Live crops require network access to map services and Overpass. The importer retains the largest strongly connected component of supported road segments inside the rectangle. Parallel directions between the same ordered endpoints collapse into one link. Self-loops and roads shorter than one metre are invalid. SUMO conversion can still reject an unusable junction or movement. Check the exported network before interpreting results.
 
-## Reproduce
+**Capacity depends on the combination of settings.** A scenario permits four million road-by-time observations. Studies observe up to 512 directed links, using the union of nominal paths for fixed routing or every road for adaptive routing. The cache budget is 16 million counts across training and test cases, observed links and cached time steps. The cache interval is the greatest common divisor of the selected interval and five seconds. Reduce sample count, shorten the run, choose closer zones or use an interval divisible by five if a study exceeds the budget. These checks limit array sizes. Runtime, playback memory and SUMO conversion also depend on local hardware and traffic density.
 
-```sh
-source .venv/bin/activate
-python -m pytest -q
-./"Run comparison.command"
-python benchmark.py
-(cd web && npm run build)
-python viewer.py
-python viewer.py results/arbon-refit.json
-(cd web && node render-test.cjs)
-```
+## Experiment design
 
-The comparison script caches each scenario under `.runs/datasets/`. Use a clean workspace when changing simulator versions or the data-generating process. The browser build reads measured scores from `web/src/benchmark.json`. The recorded Arbon study and separate playback are included in `results/`. Refit with the Arbon preset, Micro, seed 42, 180 center demand, 600 seconds, 15-second sampling and 64 training cases. The viewer writes standalone HTML files to `demo/`.
+The label contains requested trips in origin-major order, omitting the diagonal. For each training scenario, TrafficHub samples a total around the chosen center (approximately ±50%), draws OD shares from a symmetric Dirichlet distribution with concentration 1.5 per pair and allocates integer trips. Departures occur in the first three quarters of the run. Congestion can prevent some trips from entering or finishing.
 
-The Vercel configuration builds a read-only Arbon viewer with the reference benchmark. Live simulations and training require the local app. Production compute, larger studies and external inference are covered in the [engineering plan](docs/PLAN.md).
+Inputs count vehicles present on each monitored road at a given instant. SUMO internal junction edges are excluded. A snapshot measures occupancy. Estimating throughput would require crossing counts. Shared routes and sparse observations can leave multiple OD matrices consistent with the data.
 
-## Map provenance
-
-Arbon uses a new extract from [OpenStreetMap](https://www.openstreetmap.org/#map=16/47.5140/9.4310). Map geometry and derived network data © OpenStreetMap contributors, available under the [Open Database License](https://www.openstreetmap.org/copyright). The included geometry is in local metres relative to the southwest corner. The routing graph retains a strongly connected subset with simplified one-lane roads, approximate speeds and no explicit signal timing or turn restrictions. Some nodes are shape points. The study accepts up to 140 active links. The map has real geometry and simulated traffic. See [historical benchmark notes](docs/ARBON.md) for the separate thesis network.
-
-[Read the measured pilot results](docs/RESULTS.md)
+- **Paired comparisons** use the first cases as a fixed test set. Training uses nested subsets of size floor(N/2) and N. The selected interval, 5 s and 60 s are sampled from the same runs, with duplicate intervals removed.
+- **Baselines** include mean demand, ridge on flattened snapshots, pooled ridge, route nonnegative least squares and calibrated route ridge. Route features approximate vehicle-seconds using nominal travel times.
+- **Neural models** combine temporal convolutions with messages from incoming road segments. ST-GNN estimates counts directly. Conditional diffusion generates multiple estimates. Its point score uses the mean of 32 draws. Epoch logs expose training loss. The training schedule and model architecture are defined in [study.py](odlab/study.py).
+- **Transfer** fits route ridge on a saved source dataset and compares it with an equally sized target fit on up to eight unseen target cases at 5 s. Match engine, duration, demand center, truck share and routing. The graphs and zone counts may differ. Neural weights remain network-specific. Changing zone count also changes the demand distribution.
 
 ## Forward validation
 
-**Traffic replay** is the default in Experiments. **OD recovery** retains the original MAE and RMSE in trips per ordered origin–destination pair. These are separate estimands.
-
-For each held-out case, run the study engine again with a model's estimated OD. Keep the route set, horizon, departure policy and traffic settings fixed. Convert the nonnegative estimate to whole trips using largest remainders, preserving its rounded total. For diffusion use the 32-draw mean. Individual draws are available for OD inspection only.
-
-Compare the original link vehicle counts with the rerun at every five seconds, including times between sparse input snapshots. Score the union of directed links on the twelve fixed routes, including zeros. For E links and T times, compute
+TrafficHub converts predictions to nonnegative integer trips using largest remainders, preserving the rounded predicted total. It reruns each estimate and the true demand with a common fresh seed. Each replay is compared with the original held-out traffic on a fixed five-second clock, including times between sparse model inputs.
 
 ```text
-MAE  = sum over e,t of |replayed[e,t] − original[e,t]| / (E × T)
-RMSE = sqrt(sum over e,t of (replayed[e,t] − original[e,t])² / (E × T))
+error[e,t] = replayed vehicles[e,t] − observed vehicles[e,t]
+MAE        = mean(abs(error))
+RMSE       = sqrt(mean(error²))
 ```
 
-Study MAE pools held-out cases. Study RMSE takes the square root after pooling squared errors. Benchmark charts average each metric over three studies. Each case has one fresh seed common to every estimate and a true-demand rerun. Matching seeds does not guarantee identical trip departures when total demand changes. The control quantifies run-to-run variation and is not a lower bound. A smaller error than the control can occur by chance or because a prediction smooths fluctuations. Absolute vehicle counts can also favor underprediction on sparse links.
-
-Inspect **Inference** for a time series of per-link absolute error, total vehicles and the largest link errors. Hover over the chart or scrub the slider. Counts describe occupancy at a time instant. No score here measures throughput, journey time, speed or individual trajectory agreement.
-
-Use `python replay.py saved-study.json scored-study.json` to score an earlier study with its recorded settings and original seeds. Reproduction assumes the same simulator version and network conversion. New studies use the original held-out arrays directly. The JSON records replay seeds, integer trip counts and error traces. CSV columns `replay_mae` and `replay_rmse` report forward errors. Columns `control_mae` and `control_rmse` report true-demand reruns. Columns `mae` and `rmse` retain OD errors.
-
-## New experiment workspace
-
-See [deployment](docs/DEPLOY.md) and the [research review](docs/LITERATURE.md). The Arbon viewer now uses results/arbon-refit.json and recordings/Arbon.json. Generate it with `python viewer.py results/arbon-refit.json`. The original pilot and historical benchmark tables remain available. Use `python transfer.py` after the Micro benchmark to regenerate the two-network comparison.
-
-The original neural fits used a fixed number of random minibatches. New runs visit every training case once per shuffled epoch, for 100 graph or 220 diffusion epochs. The log shows training loss, not validation performance. Training time and optimizer steps depend on sample size. CPU training uses two PyTorch intra-op threads. Replay can run up to four independent simulator processes.
-
-The vehicle player uses SUMO FCD poses and converted lane shapes. Simulation uses one-second frames. The two inference views share a five-second clock and camera, excluding internal junction links to match scoring. Redraw chooses another held-out case. For diffusion select the 32-draw mean. Rebuilding recordings requires the exact matching scored study via `python record.py results/arbon-refit.json recordings/Arbon.json`. The standalone HTML embeds recordings. Vercel loads individual compressed traces on demand.
+The averages include empty observations across cases, monitored links and evaluation times. The true-demand replay measures variability under new departures. A prediction can occasionally score better than this control. Compare models on matched networks and link sets because many empty links can dilute absolute errors.
 
 ## Counterfactual Lab
 
-Open **TrafficHub.command** and select **Counterfactual** in the live console. The standalone HTML recordings have no simulation worker. Set the network, zones, simulation engine, demand, horizon, cadence and seed before editing. Changing these settings clears the current comparison.
+Start from a saved scenario. Remove directed roads, add a bridge between existing junctions, or apply a temporary incident under fixed routing. Combine edits or inject up to 300 additional trips in a time window. Keep zones reachable. Inspect per-road time series, completed trips and insertion delays. Travel times cover completed trips only, so compare completion counts alongside averages.
 
-1. On Arbon, select **Build bridge** and try the 33 ↔ 168 preset at 50 km/h. Run the comparison with no other changes to estimate its effect for this seed.
-2. Select **Keep & add another**, then **Incident** and the 33 ↔ 368 preset. Try a window from 150 to 300 seconds. Add 60 trips to stress the same window. All incident edits share the window. For attribution, repeat each intervention separately.
-3. Inspect the trip summary and scrub the chart. Choose a directed road or select one of the largest shifts. Download the selected series as CSV or save the full experiment as JSON before leaving. The first snapshot is at one cadence interval. Absent links contribute zero vehicles.
-4. Expand **Critical roads** for a screening of the 12 most traversed baseline links. Scores sum extra nominal route minutes over requested trips. Disconnected trips are counted separately. Selecting a road replaces the edit list with that isolated closure. The simulator requires mutually reachable zones.
-5. **Test OD transfer** fits shared route ridge on 16 independent free-flow source simulations and compares off-diagonal OD MAE on the two runs. Features use static routes. A change in demand, engine or incident routing can affect the gap. Repeat across seeds before drawing conclusions.
-6. **Braess’s paradox** is a separate analytical four-node network with a zero-cost shortcut and symmetric user equilibrium. Explore demand around 4,000 vehicles. SUMO experiments use fixed nominal fastest paths and do not solve for equilibrium.
+For a reproducible Arbon example, add the 33 ↔ 168 connection at 50 km/h. Compare the baseline and intervention, then repeat across seeds. Export the selected series as CSV or the full comparison as JSON. Critical-road screening ranks nominal detour costs. The separate Braess example illustrates equilibrium effects analytically.
 
-Baseline and intervention share departure requests and seed. Added departures sample the baseline OD proportions. At their scheduled departure, trips in the incident window take nominal detours. Earlier traffic continues along its original route. A bridge is a straight link with one lane per selected direction and no junctions at crossings. Time loss includes insertion delay. Both time averages exclude trips unfinished at the horizon, so compare completion counts too. Free flow ignores congestion.
+## Architecture and deployment
+
+| Component | Responsibility |
+|---|---|
+| [React, TypeScript and MapLibre](web/src) | Map selection, network editing, playback and analysis |
+| [FastAPI and Python](odlab) | Validation, routing, SUMO execution, training, checkpoints and replay |
+| [Vercel build](vercel.json) | Recorded public viewer with optional owner access |
+| [Supabase](supabase/migrations) and [worker](odlab/worker.py) | Owner authentication, request queue and persistent compute |
+| [Optional Modal backend](cloud_gpu.py) | Explicitly enabled remote neural fits |
+| [Grafana dashboard](docs/grafana.json) | Worker activity when telemetry is configured |
+
+The local service binds to loopback and has no login. Keep it private. The public viewer runs without a worker. Live hosted jobs require a configured owner account and a running Python worker with persistent storage. CPU is the default. GPU execution requires separate operator configuration. The hosted design supports one owner. Multi-user isolation, quotas and billing remain open work. Follow the [deployment guide](docs/DEPLOY.md) for setup and environment variables.
+
+## Verification and reproduction
+
+With the local environment active, run
+
+```sh
+python -m pytest -q
+(cd web && node --test impact.test.mjs && npm run build)
+python viewer.py
+(cd web && node render-test.cjs)
+```
+
+To rescore an exported study, run `python replay.py saved-study.json scored-study.json`. Keep simulator versions and network conversion consistent. Use a fresh cache when changing either. See the [benchmark results](docs/RESULTS.md), [reference recordings](recordings) and [engineering plan](docs/PLAN.md).
+
+## Map provenance
+
+Arbon uses [OpenStreetMap geometry](https://www.openstreetmap.org/#map=16/47.5140/9.4310) with simulated demand. Speeds, signals and turn restrictions are simplified. Westbank is synthetic. The [historical thesis network](docs/ARBON.md) is a separate dataset.
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License.
