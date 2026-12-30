@@ -45,3 +45,11 @@ Before offering paid training, replace the owner-only gate with verified user en
 ## Monitoring
 
 Create a logs-write credential for Grafana Cloud Loki. Configure GRAFANA_LOKI_URL (HTTPS Loki push endpoint ending in /loki/api/v1/push), GRAFANA_LOKI_USER and GRAFANA_LOKI_TOKEN in .env.worker. Import docs/grafana.json and choose the Loki data source. Check for a heartbeat, then run an owner CPU study and verify the completion event. Configure absence alerts for sustained missing heartbeats. Delivery is best effort. Event fields exclude payloads, project names, tokens and user identities.
+
+## Mac worker with GPU disabled
+
+For a private installation on a dedicated Supabase Free project, apply the migration and register the owner as above. Keep public registration disabled. Build the viewer with only the project URL and publishable key. Check the plan and quotas before connecting any services.
+
+Activate the local Python environment and run `python -m odlab.cpu_worker` from the repository root. The interactive launcher requests the project URL, public key and a separate hidden worker secret. It verifies anonymous restrictions and owner membership, clears inherited Modal configuration and pins execution to CPU. It asks about Grafana separately. Decline unless the destination is a verified free stack. Credentials must be entered again at restart. No worker secrets belong in Vercel.
+
+Keep one terminal running and the Mac awake while using the hosted console. Stop with Ctrl+C after training finishes. Back up `.runs/hosted/<project-host>/<owner-uuid>/` for continuity. Local experiments remain in the separate default workspace. If the computer sleeps, reload the library and check for existing jobs before submitting again.
