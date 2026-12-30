@@ -22,7 +22,17 @@ source .venv/bin/activate
 python -m odlab.worker
 ```
 
-Use one worker and persistent local disk for .runs. Only the designated account should have access to that directory's studies. The bridge accepts a small allowlist of operations. Requests wait up to 90 seconds to be claimed. Responses expire during worker cleanup after about one hour. The queue contains scientific inputs and outputs. A worker crash can leave an interrupted request. Check study history before resubmitting. Session credentials stay in page memory. Sign in again after expiry. Keep this service private. Multi-user isolation, quotas, durable retries, MFA and managed compute are outside this pilot.
+Use one worker and persistent local disk for .runs. Only the designated account should have access to that directory's studies. The bridge accepts a small allowlist of operations. Requests wait up to 90 seconds to be claimed. Responses expire during worker cleanup after about one hour. The queue contains scientific inputs and outputs. A worker crash can leave an interrupted request. Check study history before resubmitting. Session credentials stay in page memory. Sign in again after expiry. Keep this service private. Multi-user isolation, quotas, distributed recovery, MFA and managed compute are outside this pilot.
+
+### Recovering from interruptions
+
+Keep the CPU terminal open during a network outage. The worker backs off from 2 to 30 seconds and reports reconnection. Grafana events are best effort. The console shows the last request status. “Replied” confirms an exchange and does not measure current uptime.
+
+The worker records its claim and then its completed reply under the private runs directory in `.queue/<host>/<owner>/pending.json`. Keep this directory private. Restart the same launcher in the same workspace to deliver a pending reply. The worker compares the claim before updating the row. It never dispatches that saved operation again. Only one local process can own the same queue directory.
+
+A crash before the reply was saved leaves the outcome uncertain. The worker attempts to mark its own interrupted request as failed on restart. Check the library and active studies before submitting again. Training runs in a separate thread. For interrupted CPU training, use the [study recovery controls](../README.md#resuming-cpu-studies) after restarting the worker. A browser timeout does not cancel a job. Read retries keep the same request ID. An unconfirmed submission requires checking the library first.
+
+For an offline recovery test, run `python -m pytest tests/test_recovery.py` and `cd web && node --test queue.test.mjs`. For a live check, save a uniquely named draft, reopen it, restart the idle worker, then verify the same draft appears once.
 
 ## CI and release
 

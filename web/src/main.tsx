@@ -1,3 +1,11 @@
+import { PairedLab, download } from "./PairedLab";
+import { grid } from "./evaluation";
+import arbonPair from "../../results/paired-arbon.json";
+import cleanValidation from "../../results/validation-clean.json";
+import velocityValidation from "../../results/validation-velocity.json";
+import unequal from "../../results/unequal.json";
+import matched from "../../results/cities.json";
+import { ConnectionLoss, waitForReply, type Signal } from "./queue";
 import transfers from "./transfer.json";
 import recordedEpochs from "./epochs.json";
 import benchmark from "./benchmark.json";
@@ -18,8 +26,16 @@ import {
 import maplibre from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
-import { braess, edit, compare, roadKey, type Net } from "./impact";
+import { adjustRoad, braess, edit, compare, roadKey, type Net } from "./impact";
 type Config = {
+  departure_alpha?: number;
+  departure_beta?: number;
+  segment_length?: number;
+  free_headway?: number;
+  gap?: number;
+  headway?: number;
+  concentration?: number;
+  departure_percent?: number;
   trucks?: number;
   reroute?: number;
   network: Net;
@@ -31,6 +47,9 @@ type Config = {
 };
 type ErrorScore = { mae: number; rmse: number };
 type TrafficCase = ErrorScore & {
+  occupancy?: number[];
+  joint_w1_m?: number | null;
+  spatial_w1_m?: number | null;
   volume: number[];
   timeline: number[];
   linkError?: number[];
@@ -51,9 +70,15 @@ type Result = {
   edges: number[];
   replay?: {
     step: number;
+    time_price?: number;
     links: number;
     control: ErrorScore;
-    cases: { observed: number[]; control: TrafficCase; seed: number }[];
+    cases: {
+      occupancy?: number[];
+      observed: number[];
+      control: TrafficCase;
+      seed: number;
+    }[];
   };
   rows: Row[];
   truth: number[][];
@@ -81,6 +106,7 @@ const connection = (
 let access = "";
 async function cloudFetch(path: string, options: RequestInit = {}) {
   const r = await fetch(connection!.url + path, {
+    signal: AbortSignal.timeout(15000),
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -88,34 +114,71 @@ async function cloudFetch(path: string, options: RequestInit = {}) {
       ...(access ? { Authorization: "Bearer " + access } : {}),
       ...options.headers,
     },
+  }).catch(() => {
+    throw new ConnectionLoss("Cannot reach Supabase.");
   });
+  if ([408, 429].includes(r.status) || r.status >= 500)
+    throw new ConnectionLoss("Supabase temporarily unavailable.");
   if (!r.ok)
     throw Error(
       "Supabase denied the request. Check owner access or sign in again.",
     );
-  return r.json();
-}
-async function remote(path: string, body?: unknown) {
-  const [request] = await cloudFetch("/rest/v1/od_lab_requests?select=id", {
-    method: "POST",
-    headers: { Prefer: "return=representation" },
-    body: JSON.stringify({ route: path, payload: body ?? null }),
+  return r.json().catch(() => {
+    throw new ConnectionLoss("Incomplete Supabase response.");
   });
-  for (let i = 0; i < 110; i++) {
-    await new Promise((r) => setTimeout(r, 1000));
+}
+function signal(state: Signal) {
+  window.dispatchEvent(new CustomEvent("worker-state", { detail: state }));
+}
+
+function WorkerStatus() {
+  const [state, set] = useState<Signal | "Idle">("Idle");
+  useEffect(() => {
+    const receive = (e: Event) => set((e as CustomEvent<Signal>).detail);
+    window.addEventListener("worker-state", receive);
+    return () => window.removeEventListener("worker-state", receive);
+  }, []);
+  return (
+    <small className="status" data-worker={state} role="status">
+      Worker · {state}
+    </small>
+  );
+}
+
+async function remote(path: string, body?: unknown) {
+  let request;
+  try {
+    [request] = await cloudFetch("/rest/v1/od_lab_requests?select=id", {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ route: path, payload: body ?? null }),
+    });
+  } catch (e) {
+    if (e instanceof ConnectionLoss) {
+      signal("No reply");
+      throw new ConnectionLoss(
+        "Submission unconfirmed. Check the worker and library before retrying.",
+      );
+    }
+    signal("Access error");
+    throw e;
+  }
+  const response = await waitForReply(async () => {
     const [row] = await cloudFetch(
       "/rest/v1/od_lab_requests?id=eq." + request.id + "&select=state,response",
     );
-    if (row?.state === "error") throw Error(row.response);
-    if (row?.state === "done")
-      return path === "export"
-        ? new Blob(
-            [Uint8Array.from(atob(row.response.zip), (c) => c.charCodeAt(0))],
-            { type: "application/zip" },
-          )
-        : row.response;
-  }
-  throw Error("No reply. Check the TrafficHub worker before retrying.");
+    return row;
+  }, signal);
+  return path === "export"
+    ? new Blob(
+        [
+          Uint8Array.from(atob((response as { zip: string }).zip), (c) =>
+            c.charCodeAt(0),
+          ),
+        ],
+        { type: "application/zip" },
+      )
+    : response;
 }
 function Root() {
   const [form, open] = useState(false),
@@ -200,13 +263,6 @@ async function api(path: string, body?: unknown) {
     );
   }
   return path === "export" ? r.blob() : r.json();
-}
-function download(blob: Blob, name: string) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 function Crop({ apply }: { apply: (net: Net) => void }) {
   const div = useRef<HTMLDivElement>(null),
@@ -837,6 +893,9 @@ type Scene = {
   frames: number[][];
 };
 type Epoch = {
+  batch?: number;
+  rate?: number;
+  compute?: string;
   model: string;
   step: number;
   size: number;
@@ -1239,7 +1298,8 @@ function EpochPanel({
         {last.model === "Diffusion"
           ? "Noise prediction MSE"
           : "Standardized OD training MSE"}{" "}
-        · AdamW · CPU · batch ≤32
+        · AdamW · {(last.compute ?? "cpu").toUpperCase()} · batch ≤
+        {last.batch ?? Math.min(32, last.size)}
       </p>
       <svg viewBox="0 0 600 105" role="img" aria-label="Training loss">
         <path d="M0 99H600" stroke="#b8bcb4" />
@@ -1265,7 +1325,8 @@ function EpochPanel({
               r.epochs +
               "   loss " +
               r.loss.toFixed(7) +
-              "   lr 0.003",
+              "   lr " +
+              (r.rate ?? 0.003),
           )
           .join("\n")}
       </pre>
@@ -1274,7 +1335,7 @@ function EpochPanel({
 }
 type Saved = {
   id: string;
-  kind: "draft" | "study";
+  kind: "draft" | "study" | "paused";
   time: number;
   name: string;
   network: string;
@@ -1282,30 +1343,366 @@ type Saved = {
   size: number;
   zones: number;
 };
+const defaults = {
+  graph_epochs: 100,
+  diffusion_epochs: 220,
+  batch: 32,
+  rate: 0.003,
+};
 type SavedConfig = Config & {
+  training_sizes?: number[] | null;
+  input_intervals?: number[] | null;
+  training_config?: typeof defaults;
   size: number;
   test?: number;
   neural: boolean;
   project?: string;
 };
+type ScoreKey = "traffic" | "rmse" | "od";
+type StudyReport = {
+  id: string;
+  name: string;
+  network: string;
+  control: number;
+  settings: {
+    seed: number;
+    engine: string;
+    test: number;
+    horizon: number;
+    demand: number;
+  };
+  scores: ({ model: string; size: number; step: number } & Record<
+    ScoreKey,
+    number
+  >)[];
+};
+
+function CompareRuns({ items }: { items: Saved[] }) {
+  const [ids, choose] = useState<string[]>([]),
+    [views, store] = useState<string[][]>([]),
+    [runs, set] = useState<StudyReport[]>([]),
+    [metric, select] = useState<ScoreKey>("traffic"),
+    [model, filter] = useState("All models"),
+    [busy, lock] = useState(false),
+    [error, warn] = useState("");
+  const studies = items.filter((item) => item.kind === "study");
+  useEffect(() => {
+    api("comparisons", {})
+      .then(store)
+      .catch((e) => warn(String(e)));
+  }, []);
+  async function compare(keys: string[]) {
+    lock(true);
+    warn("");
+    choose(keys);
+    set([]);
+    filter("All models");
+    try {
+      set(await api("compare", { ids: keys }));
+      store((old) => [keys, ...old.filter((v) => v.join() !== keys.join())]);
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      lock(false);
+    }
+  }
+  const rows = runs.flatMap((run, index) =>
+    run.scores.map((s) => ({ ...s, index })),
+  );
+  const visible = rows
+    .filter((r) => model === "All models" || r.model === model)
+    .sort((a, b) => a[metric] - b[metric]);
+  const maximum = Math.max(0.000001, ...visible.map((r) => r[metric]));
+  return (
+    <div className="results compareRuns">
+      <small className="eyebrow">EXPERIMENTS / WORKER LIBRARY</small>
+      <h2>Compare saved studies</h2>
+      <p>
+        Choose two to eight studies. Each comparison is saved on the worker. No
+        retraining is required.
+      </p>
+      <fieldset disabled={busy}>
+        {views.length > 0 && (
+          <label>
+            Saved comparisons
+            <select
+              value=""
+              onChange={(e) => void compare(views[+e.target.value])}
+            >
+              <option value="" disabled>
+                Reopen a comparison
+              </option>
+              {views.map((v, i) => (
+                <option key={v.join()} value={i}>
+                  {v
+                    .map(
+                      (id) =>
+                        studies.find((s) => s.id === id)?.name +
+                        " " +
+                        id.slice(0, 5),
+                    )
+                    .join(" / ")}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className="studyList">
+          {studies.map((s) => (
+            <label key={s.id}>
+              <input
+                type="checkbox"
+                checked={ids.includes(s.id)}
+                disabled={ids.length >= 8 && !ids.includes(s.id)}
+                onChange={() => {
+                  set([]);
+                  choose(
+                    ids.includes(s.id)
+                      ? ids.filter((k) => k !== s.id)
+                      : [...ids, s.id],
+                  );
+                }}
+              />
+              <span>
+                {s.name} · {s.id.slice(0, 6)}
+                <br />
+                <small>
+                  {s.network} · {s.engine} · n={s.size}
+                </small>
+              </span>
+            </label>
+          ))}
+        </div>
+        {studies.length < 2 && (
+          <p>Complete at least two studies to compare their results.</p>
+        )}
+        <button
+          className="primary"
+          disabled={ids.length < 2}
+          onClick={() => compare(ids)}
+        >
+          {busy ? "Opening…" : "Compare & save · " + ids.length}
+        </button>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      {runs.length > 0 && (
+        <>
+          <h3>Evaluation conditions</h3>
+          {runs.map((r, i) => (
+            <p key={r.id}>
+              <b>
+                {i + 1} · {r.name} / {r.id.slice(0, 6)}
+              </b>{" "}
+              · {r.network} · {r.settings.engine} · {r.settings.horizon}s · seed{" "}
+              {r.settings.seed} · {r.settings.test} held out · true OD replay
+              MAE {r.control.toFixed(3)}
+            </p>
+          ))}
+          <p>
+            Compare like-for-like networks, demand and test splits. Traffic
+            metrics count vehicles per monitored link. OD MAE counts trips per
+            pair.
+          </p>
+          <div className="bar">
+            <select
+              aria-label="Error metric"
+              value={metric}
+              onChange={(e) => select(e.target.value as ScoreKey)}
+            >
+              <option value="traffic">Traffic MAE</option>
+              <option value="rmse">Traffic RMSE</option>
+              <option value="od">OD MAE</option>
+            </select>
+            <select
+              aria-label="Model"
+              value={model}
+              onChange={(e) => filter(e.target.value)}
+            >
+              {["All models", ...new Set(rows.map((r) => r.model))].map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+            <button
+              onClick={() =>
+                download(
+                  new Blob([JSON.stringify(runs, null, 2)], {
+                    type: "application/json",
+                  }),
+                  "TrafficHub-comparison.json",
+                )
+              }
+            >
+              Export JSON
+            </button>
+          </div>
+          {visible.map((r) => (
+            <div
+              className="studyBar"
+              key={[r.index, r.model, r.step, r.size].join()}
+            >
+              <span>
+                {r.index + 1} · {r.model} · n={r.size} / {r.step}s
+              </span>
+              <i
+                style={{
+                  width: (100 * r[metric]) / maximum + "%",
+                  background: colors[r.index % colors.length],
+                }}
+              />
+              <b>{r[metric].toFixed(4)}</b>
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+type TransferScore = {
+  name: string;
+  od: number;
+  traffic: number;
+  rmse: number;
+  capped: number;
+  case_mae: number[];
+  uncertainty: null | {
+    draws: number;
+    coverage: number;
+    width: number;
+    interval_score: number;
+    capped_draws: number;
+  };
+};
+type TransferTrial = {
+  control: number;
+  size: number;
+  test: number;
+  scores: TransferScore[];
+};
+function TransferScores({ runs }: { runs: TransferTrial[] }) {
+  const [metric, select] = useState<ScoreKey>("traffic");
+  const avg = (f: (trial: TransferTrial) => number) =>
+    runs.reduce((s, r) => s + f(r), 0) / runs.length;
+  const rows = runs[0].scores.map((s, i) => ({
+    name: s.name,
+    value: avg((r) => r.scores[i][metric]),
+    cov: s.uncertainty ? avg((r) => r.scores[i].uncertainty!.coverage) : null,
+    width: s.uncertainty ? avg((r) => r.scores[i].uncertainty!.width) : null,
+    penalty: s.uncertainty
+      ? avg((r) => r.scores[i].uncertainty!.interval_score)
+      : null,
+    caps: runs.reduce(
+      (sum, r) => sum + (r.scores[i].uncertainty?.capped_draws ?? 0),
+      0,
+    ),
+  }));
+  const maximum = Math.max(1e-9, ...rows.map((v) => v.value));
+  const control = avg((r) => r.control);
+  const pairs = rows.slice(0, rows.length / 2).map((v, i) => ({
+    name: v.name.split(" · ")[0],
+    source: v.value,
+    local: rows[i + rows.length / 2].value,
+  }));
+  return (
+    <div className="transferReport">
+      <div className="bar">
+        <div className="fitKey">
+          <span>Source fit</span>
+          <span>Target fit</span>
+        </div>
+        <select
+          aria-label="Transfer metric"
+          value={metric}
+          onChange={(e) => select(e.target.value as ScoreKey)}
+        >
+          <option value="traffic">Traffic MAE</option>
+          <option value="rmse">Traffic RMSE</option>
+          <option value="od">OD MAE</option>
+        </select>
+      </div>
+      {pairs.map(({ name, source, local }) => (
+        <div key={name} className="pairedFit">
+          <div>
+            <b>{name}</b>
+            <small>
+              Gap {source > local ? "+" : ""}
+              {(source - local).toFixed(4)}
+            </small>
+          </div>
+          <div>
+            {[source, local].map((value, i) => (
+              <div
+                key={i}
+                aria-label={
+                  (i ? "Target" : "Source") + " fit " + value.toFixed(4)
+                }
+              >
+                <div>
+                  <i style={{ width: (value / maximum) * 100 + "%" }} />
+                </div>
+                <span>{value.toFixed(4)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+      <p>
+        Lower is better. A positive gap means higher error after transfer. True
+        OD replay MAE <b>{control.toFixed(4)}</b> vehicles per link per
+        snapshot.
+      </p>
+      <h3>Graph diffusion · 90% OD intervals</h3>
+      <table className="scores">
+        <thead>
+          <tr>
+            <th>Fit</th>
+            <th>Coverage</th>
+            <th>Width</th>
+            <th>Interval score</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows
+            .filter((s) => s.cov !== null)
+            .map((s) => (
+              <tr key={s.name}>
+                <th>{s.name.split(" · ")[1]}</th>
+                <td>{(100 * s.cov!).toFixed(1)}%</td>
+                <td>{s.width!.toFixed(2)}</td>
+                <td>{s.penalty!.toFixed(2)}</td>
+              </tr>
+            ))}
+        </tbody>
+      </table>
+      <p>
+        Coverage counts true OD values inside the middle 90% of 64 draws. Width
+        is in trips per pair. Lower interval scores reward narrower ranges and
+        penalize missed values. {rows.reduce((n, r) => n + r.caps, 0)} draws
+        were scaled to the demand ceiling. These intervals are experimental and
+        may be too narrow.
+      </p>
+    </div>
+  );
+}
+
 function SavedTransfer({ items }: { items: Saved[] }) {
   const [source, setSource] = useState(""),
     [target, setTarget] = useState(""),
     [waiting, wait] = useState(false),
     [error, warn] = useState(""),
-    [result, update] = useState<{
-      size: number;
-      test: number;
-      control: number;
-      scores: { name: string; od: number; traffic: number; rmse: number }[];
-    }>();
+    [result, update] = useState<TransferTrial>();
   const studies = items.filter((v) => v.kind === "study");
   async function compare() {
     wait(true);
     warn("");
     update(undefined);
     try {
-      update(await api("transfer", { source, target }));
+      const response = await api("transfer", { source, target });
+      if (response.scores.length !== 8)
+        throw Error(
+          "Restart the updated CPU worker to enable neural transfer.",
+        );
+      update(response);
     } catch (e) {
       warn(String(e));
     } finally {
@@ -1314,12 +1711,12 @@ function SavedTransfer({ items }: { items: Saved[] }) {
   }
   return (
     <div className="savedTransfer">
-      <small>YOUR DATASETS / ROUTE RIDGE</small>
+      <small>YOUR DATASETS / RIDGE + NEURAL TRANSFER</small>
       <h2>Network transfer</h2>
       <p>
         Choose two completed studies with different networks or zone layouts.
-        Match engine, vehicle mix, routing, duration and demand. Both fits use
-        the smaller training budget and the same held-out target trips.
+        Match engine, vehicle mix, routing, duration and demand. All four models
+        use the smaller training budget and the same held-out target trips.
       </p>
       <fieldset disabled={waiting}>
         {["Source", "Target"].map((key, i) => (
@@ -1362,40 +1759,174 @@ function SavedTransfer({ items }: { items: Saved[] }) {
             {result.size} training runs per fit · {result.test} target cases ·
             5s snapshots
           </p>
-          <table className="scores">
-            <thead>
-              <tr>
-                <th>Fit</th>
-                <th>Traffic MAE</th>
-                <th>Traffic RMSE</th>
-                <th>OD MAE</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.scores.map((v) => (
-                <tr key={v.name}>
-                  <td>{v.name}</td>
-                  <td>{v.traffic.toFixed(4)}</td>
-                  <td>{v.rmse.toFixed(4)}</td>
-                  <td>{v.od.toFixed(2)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p>
-            Transfer minus target traffic MAE{" "}
-            <b>
-              {(result.scores[0].traffic - result.scores[1].traffic).toFixed(4)}
-            </b>{" "}
-            vehicles per active link. True OD replay MAE{" "}
-            {result.control.toFixed(4)}.
-          </p>
+          <TransferScores runs={[result]} />
+          <button
+            onClick={() =>
+              download(
+                new Blob(
+                  [JSON.stringify({ source, target, ...result }, null, 2)],
+                  { type: "application/json" },
+                ),
+                "TrafficHub-transfer.json",
+              )
+            }
+          >
+            Export transfer scores
+          </button>
         </>
       )}
       <hr />
     </div>
   );
 }
+function ValidationPanel({ target }: { target: string }) {
+  const trials = [cleanValidation, velocityValidation].map((report) => {
+    const scores = report.runs
+      .filter((r) => r.target === target)
+      .map((r) =>
+        r.scores.find((s) => s.name === "Graph diffusion · Transferred")!,
+      );
+    const mean = (f: (score: TransferScore) => number) =>
+      scores.reduce((n, s) => n + f(s), 0) / scores.length;
+    return {
+      name: report.objective === "velocity" ? "Velocity" : "Clean demand",
+      coverage: mean((s) => s.uncertainty!.coverage),
+      width: mean((s) => s.uncertainty!.width),
+      score: mean((s) => s.uncertainty!.interval_score),
+      mae: mean((s) => s.traffic),
+    };
+  });
+  return (
+    <details className="validationCheck">
+      <summary>Diffusion check · three new seeds</summary>
+      <p>
+        Same unequal zone layouts and transfer direction, with independent
+        scenarios from seeds 311, 419 and 523. Each row uses the same nine
+        held-out cases on {target}.
+      </p>
+      <table className="scores">
+        <thead>
+          <tr>
+            <th>Training objective</th>
+            <th>Traffic MAE</th>
+            <th>Coverage</th>
+            <th>Width</th>
+            <th>Interval score</th>
+          </tr>
+        </thead>
+        <tbody>
+          {trials.map((t) => (
+            <tr key={t.name}>
+              <th>{t.name}</th>
+              <td>{t.mae.toFixed(4)}</td>
+              <td>{(100 * t.coverage).toFixed(1)}%</td>
+              <td>{t.width.toFixed(2)}</td>
+              <td>{t.score.toFixed(2)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p>
+        The first model predicts clean demand directly. The second predicts the
+        direction of change between demand and noise. Both use 16 denoising
+        steps. Compare coverage with the nominal 90% level and check how much
+        the intervals widened.
+      </p>
+      <button
+        onClick={() =>
+          download(
+            new Blob(
+              [JSON.stringify([cleanValidation, velocityValidation], null, 2)],
+              { type: "application/json" },
+            ),
+            "TrafficHub-validation.json",
+          )
+        }
+      >
+        Download validation runs
+      </button>
+    </details>
+  );
+}
+
+function CityPilot() {
+  const [target, choose] = useState("Arbon");
+  const [vary, setVary] = useState(true);
+  const cities = vary ? unequal : matched;
+  const trials = cities.runs.filter((t) => t.target === target);
+  return (
+    <section className="cityPilot">
+      <small className="eyebrow">CITY TRANSFER / SUMO MICRO</small>
+      <div className="bar">
+        <h2>Cross-city replay</h2>
+        <select
+          value={target}
+          aria-label="City pilot direction"
+          onChange={(e) => choose(e.target.value)}
+        >
+          {cities.networks.map((n) => (
+            <option key={n.city} value={n.city}>
+              {cities.networks.find((v) => v.city !== n.city)?.city} → {n.city}
+            </option>
+          ))}
+        </select>
+      </div>
+      <label>
+        Zone layout
+        <select
+          value={vary ? "mixed" : "same"}
+          onChange={(e) => setVary(e.target.value === "mixed")}
+        >
+          <option value="mixed">Arbon 4 · Ingolstadt 3</option>
+          <option value="same">Arbon 4 · Ingolstadt 4</option>
+        </select>
+      </label>
+      <p>
+        Mean across {trials.length} seeds · {trials[0].size} training
+        simulations and {trials[0].test} held-out target cases per seed ·{" "}
+        {cities.cadence}s snapshots. Smaller errors are better.
+      </p>
+      <TransferScores runs={trials} />
+      {vary && <ValidationPanel target={target} />}
+      <p>
+        These small layouts use simulated trips. Changing zones also changes
+        demand per pair. Compare fits within the same direction and layout.
+      </p>
+      <details>
+        <summary>Protocol and individual runs</summary>
+        <p>
+          Arbon uses OpenStreetMap geometry. Ingolstadt uses the connected
+          passenger-car core of SUMO’s bundled example. The graph models
+          exchange messages between routes that share directed links. The route
+          MLP learns one mapping for all OD pairs. Predictions above{" "}
+          {cities.demand * 1.5} trips are scaled to that total.
+        </p>
+        {trials.map((t) => (
+          <p key={t.seed}>
+            Seed {t.seed} ·{" "}
+            {t.scores
+              .map((s) => s.name + " " + s.traffic.toFixed(4))
+              .join(" / ")}
+          </p>
+        ))}
+        <button
+          onClick={() =>
+            download(
+              new Blob([JSON.stringify(cities, null, 2)], {
+                type: "application/json",
+              }),
+              "TrafficHub-cities.json",
+            )
+          }
+        >
+          Download benchmark
+        </button>
+      </details>
+      <hr />
+    </section>
+  );
+}
+
 function Transfer({ items }: { items?: Saved[] } = {}) {
   const [dest, change] = useState("Arbon"),
     [step, setStep] = useState(5);
@@ -1405,6 +1936,7 @@ function Transfer({ items }: { items?: Saved[] } = {}) {
   return (
     <div className="results">
       {items && <SavedTransfer items={items} />}
+      <CityPilot />
       <small>RECORDED / MICRO / CROSS-NETWORK STUDY</small>
       <h2>Can a model travel?</h2>
       <div className="bar">
@@ -1576,6 +2108,37 @@ function FreshSimulation({ id, row }: { id: string; row: number }) {
     </details>
   );
 }
+function Profile({ alpha, beta }: { alpha: number; beta: number }) {
+  const densities = Array.from({ length: 36 }, (_, i) => {
+    const x = (i + 0.5) / 36;
+    return x ** (alpha - 1) * (1 - x) ** (beta - 1);
+  });
+  const peak = Math.max(...densities);
+  return (
+    <>
+      <svg
+        viewBox="0 0 216 48"
+        role="img"
+        aria-label="Relative departure density over the departure window"
+      >
+        {densities.map((v, i) => (
+          <rect
+            key={i}
+            x={6 * i}
+            y={48 - (46 * v) / peak}
+            width="5"
+            height={(46 * v) / peak}
+            fill="#157467"
+          />
+        ))}
+      </svg>
+      <p>
+        Relative departure density · α = β = 1 is uniform. Raise β for an early
+        peak or α for a later one.
+      </p>
+    </>
+  );
+}
 function Results({
   r,
   infer,
@@ -1744,6 +2307,65 @@ function Results({
               The reference uses fresh departures and can be beaten by chance.
             </p>
           )}
+          {r.replay &&
+            r.rows.every((v) => v.replay?.cases.length === r.truth.length) && (
+              <PairedLab
+                rows={r.rows.map((v) => ({
+                  ...v,
+                  od: v.mae,
+                  cases: v.replay!.cases.map((c) => c.mae),
+                  joint: v.replay!.cases.map((c) => c.joint_w1_m ?? null),
+                  spatial: v.replay!.cases.map((c) => c.spatial_w1_m ?? null),
+                  occupancy: v.replay!.cases.map((c) => c.occupancy ?? []),
+                  volumes: v.replay!.cases.map((c) => c.volume),
+                }))}
+                layout={r.settings.network}
+                edges={r.edges}
+                occupancy={
+                  r.replay.cases.every((c) => c.occupancy)
+                    ? r.replay.cases.map((c) => c.occupancy!)
+                    : undefined
+                }
+                timePrice={r.replay.time_price}
+                step={r.replay.step}
+                observed={r.replay.cases.map((c) => c.observed)}
+                reference={{
+                  joint: r.replay.cases.map(
+                    (c) => c.control.joint_w1_m ?? null,
+                  ),
+                  spatial: r.replay.cases.map(
+                    (c) => c.control.spatial_w1_m ?? null,
+                  ),
+                  volumes: r.replay.cases.map((c) => c.control.volume),
+                }}
+                control={r.replay.cases.map((c) => c.control.mae)}
+                seeds={r.seeds}
+              />
+            )}
+          <details className="pairedPilot">
+            <summary>
+              Recorded experiment · Arbon morning peak · 63 scores
+            </summary>
+            <p>
+              SUMO Micro · 180 seconds · 12 test cases · departure times follow
+              Beta(2, 4) over the first 135 seconds. The prespecified comparison
+              is ST-GNN versus ridge at n = 32 and 13 seconds.
+            </p>
+            <PairedLab
+              recorded
+              initialMetric="joint"
+              timePrice={arbonPair.timePrice}
+              layout={arbonPair.layout}
+              edges={arbonPair.edges}
+              occupancy={arbonPair.occupancy}
+              observed={arbonPair.observed}
+              reference={arbonPair.reference}
+              step={arbonPair.step}
+              rows={arbonPair.rows}
+              control={arbonPair.control}
+              seeds={arbonPair.seeds}
+            />
+          </details>
           <div className="legend">
             {models.map((m, i) => (
               <small style={{ color: colors[i] }} key={m}>
@@ -1986,12 +2608,14 @@ function Benchmark() {
   );
 }
 type Intervention = {
+  lanes: number;
   kind: string;
   pair: number[];
   both: boolean;
   speed: number;
 };
 type Summary = {
+  p90: number | null;
   requested: number;
   completed: number;
   travel: number | null;
@@ -2113,6 +2737,7 @@ function Counterfactual({
     [report, showReport] = useState<Evidence>(),
     bridge = kind === "Build bridge",
     [both, directions] = useState(true),
+    [lanes, setLanes] = useState(2),
     [speed, limit] = useState(50);
   const [data, save] = useState<ReturnType<typeof compare>>([]),
     [index, select] = useState(0),
@@ -2133,7 +2758,7 @@ function Counterfactual({
     reset();
     setPair(pair.length === 1 && pair[0] !== i ? [pair[0], i] : [i]);
   }
-  const draft = { pair, kind, both, speed };
+  const draft = { pair, kind, both, speed, lanes };
   const plan = pair.length === 2 ? [...stack, draft] : stack;
   const timed = extra > 0 || plan.some((v) => v.kind === "Incident");
   async function run() {
@@ -2142,7 +2767,15 @@ function Counterfactual({
     try {
       let network = net;
       for (const v of plan)
-        if (v.kind !== "Incident")
+        if (v.kind === "Set lanes" || v.kind === "Speed limit")
+          network = adjustRoad(
+            network,
+            v.pair,
+            v.both,
+            v.kind,
+            v.kind === "Set lanes" ? v.lanes : v.speed,
+          );
+        else if (v.kind !== "Incident")
           network = edit(
             network,
             v.pair,
@@ -2199,27 +2832,36 @@ function Counterfactual({
         <div className="trace">
           {report && (
             <div className="tripstats">
-              {(["completed", "travel", "delay"] as const).map((k, i) => (
-                <div key={k}>
-                  <small>
-                    {["Trips completed", "Trip time · s", "Time loss · s"][i]}
-                  </small>
-                  <strong>
-                    {[report.before, report.after]
-                      .map((m) =>
-                        k === "completed"
-                          ? m.completed + "/" + m.requested
-                          : (m[k] ?? "—"),
-                      )
-                      .join(" → ")}
-                  </strong>
-                </div>
-              ))}
+              {(["completed", "travel", "delay", "p90"] as const).map(
+                (k, i) => (
+                  <div key={k}>
+                    <small>
+                      {
+                        [
+                          "Trips completed",
+                          "Trip time · s",
+                          "Time loss · s",
+                          "P90 trip · s",
+                        ][i]
+                      }
+                    </small>
+                    <strong>
+                      {[report.before, report.after]
+                        .map((m) =>
+                          k === "completed"
+                            ? m.completed + "/" + m.requested
+                            : (m[k] ?? "—"),
+                        )
+                        .join(" → ")}
+                    </strong>
+                  </div>
+                ),
+              )}
             </div>
           )}
           {report && (
             <p>
-              Completed trips only. Both time measures include insertion delay.
+              Completed trips only. Trip times include insertion delay.
               Unfinished trips can bias averages.
             </p>
           )}
@@ -2356,7 +2998,12 @@ function Counterfactual({
               }}
             >
               {v.kind} · {v.pair.join(v.both ? " ↔ " : " → ")}
-              {v.kind === "Build bridge" ? " · " + v.speed + " km/h" : ""} ×
+              {v.kind === "Build bridge" || v.kind === "Speed limit"
+                ? " · " + v.speed + " km/h"
+                : v.kind === "Set lanes"
+                  ? " · " + v.lanes + " lanes"
+                  : ""}{" "}
+              ×
             </button>
           ))}
           {net.source === "Arbon" && (
@@ -2384,6 +3031,8 @@ function Counterfactual({
               <option>Close road</option>
               <option>Incident</option>
               <option>Build bridge</option>
+              <option>Speed limit</option>
+              <option disabled={cfg.engine === "Free flow"}>Set lanes</option>
             </select>
           </label>
           {["From", "To"].map((name, k) => (
@@ -2419,7 +3068,22 @@ function Counterfactual({
               }}
             />
           </label>
-          {bridge && (
+          {kind === "Set lanes" && (
+            <label>
+              Lanes per direction
+              <input
+                type="number"
+                min="1"
+                max="12"
+                value={lanes}
+                onChange={(e) => {
+                  reset();
+                  setLanes(+e.target.value);
+                }}
+              />
+            </label>
+          )}
+          {(bridge || kind === "Speed limit") && (
             <label>
               Speed (km/h)
               <input
@@ -2661,6 +3325,7 @@ const tabs = [
   "Counterfactual",
 ];
 function App() {
+  const [comparing, setComparing] = useState(false);
   const [items, list] = useState<Saved[]>([]),
     [project, nameProject] = useState(""),
     [edge, setEdge] = useState(0),
@@ -2688,6 +3353,10 @@ function App() {
     [frames, setFrames] = useState<number[][]>([]),
     [t, seek] = useState(0),
     [playing, play] = useState(false);
+  const [sizeGrid, setSizeGrid] = useState(""),
+    [timeGrid, setTimeGrid] = useState("");
+  const [training_config, setTraining] = useState(defaults);
+  const paused = items.filter((v) => v.kind === "paused");
   const [neural, deep] = useState(true),
     [size, count] = useState(64),
     [test, setTest] = useState(16),
@@ -2705,6 +3374,7 @@ function App() {
           hist((h) => [id, ...h.filter((x) => x !== id)]);
         } else if (v.error) {
           note(v.error);
+          void refresh();
           track("");
         } else {
           log(v.tail || []);
@@ -2713,7 +3383,10 @@ function App() {
       })
       .catch((e) => {
         note(String(e));
-        track("");
+        if (!(e instanceof ConnectionLoss)) {
+          track("");
+          void refresh();
+        }
       });
   useEffect(() => {
     if (pilot) {
@@ -2775,12 +3448,30 @@ function App() {
   const road = net.roads[edge] ?? net.roads[0],
     link = road.slice(0, 2).join(":"),
     signals = net.signals ?? [];
+  const sizes = grid(sizeGrid, size, 2, size, [Math.floor(size / 2)]);
+  const intervals = grid(timeGrid, cfg.cadence, 1, cfg.horizon, [5, 60]);
+  const cells = (sizes?.length ?? 0) * (intervals?.length ?? 0);
+  const gridError = !sizes
+    ? "Enter whole training sizes between 2 and " + size + "."
+    : !intervals
+      ? "Use whole seconds from 1 to " + cfg.horizon + "."
+      : cells > 24
+        ? "Choose at most 24 combinations."
+        : "";
+  const sweep = {
+    training_sizes: sizeGrid.trim() ? sizes : null,
+    input_intervals: timeGrid.trim() ? intervals : null,
+  };
   async function saveDraft() {
+    if (gridError) {
+      note(gridError + " Check Experiments.");
+      return;
+    }
     lock(true);
     try {
       await api("draft", {
         name: project.trim() || net.source,
-        settings: { ...cfg, size, test, neural },
+        settings: { ...cfg, size, test, neural, training_config, ...sweep },
       });
       note("Saved a new revision.");
       await refresh();
@@ -2810,10 +3501,21 @@ function App() {
       demand,
       trucks,
       reroute,
+      gap: settings.gap ?? 2.5,
+      headway: settings.headway ?? 1,
+      departure_percent: settings.departure_percent ?? 75,
+      concentration: settings.concentration ?? 1.5,
+      departure_alpha: settings.departure_alpha ?? 1,
+      departure_beta: settings.departure_beta ?? 1,
+      segment_length: settings.segment_length ?? 98,
+      free_headway: settings.free_headway ?? 1.13,
     });
     count(settings.size);
     setTest(settings.test ?? 16);
     deep(settings.neural);
+    setTraining(settings.training_config ?? defaults);
+    setSizeGrid(settings.training_sizes?.join(", ") ?? "");
+    setTimeGrid(settings.input_intervals?.join(", ") ?? "");
     nameProject(name);
     setEdge(0);
     target(0);
@@ -2822,7 +3524,16 @@ function App() {
   async function openItem(v: Saved) {
     lock(true);
     try {
-      if (v.kind === "draft") {
+      if (v.kind === "paused") {
+        const resumed = await api("study/" + v.id + "/resume", {});
+        restore(resumed.settings, v.name);
+        list((old) => old.filter((item) => item.id !== v.id));
+        save(undefined);
+        log([]);
+        setComparing(false);
+        track(v.id);
+        go(2);
+      } else if (v.kind === "draft") {
         const entry = await api("open", { id: v.id });
         restore(entry.settings, entry.name);
         save(undefined);
@@ -2854,6 +3565,10 @@ function App() {
     note("");
   }
   async function action(path: string) {
+    if (path === "study" && gridError) {
+      note(gridError);
+      return;
+    }
     for (const input of document.querySelectorAll<HTMLInputElement>(
       "input[type=number]",
     )) {
@@ -2869,7 +3584,15 @@ function App() {
       const v = await api(
         path,
         path === "study"
-          ? { ...cfg, size, test, neural, project: project.trim() }
+          ? {
+              ...cfg,
+              size,
+              test,
+              neural,
+              training_config,
+              ...sweep,
+              project: project.trim(),
+            }
           : cfg,
       );
       if (path === "export") download(v, "TrafficHub.zip");
@@ -2880,6 +3603,7 @@ function App() {
       }
       if (path === "study") {
         log([]);
+        setComparing(false);
         track(v.id);
         save(undefined);
       }
@@ -2924,13 +3648,13 @@ function App() {
             );
           })}
         </nav>
-        <small className="status">
-          {pilot
-            ? "Recorded study"
-            : access
-              ? "Supabase worker"
-              : "Local worker"}
-        </small>
+        {access ? (
+          <WorkerStatus />
+        ) : (
+          <small className="status">
+            {pilot ? "Recorded study" : "Local worker"}
+          </small>
+        )}
       </header>
       {!pilot && (
         <Counterfactual
@@ -3061,6 +3785,8 @@ function App() {
                 </>
               )}
             </>
+          ) : tab === 2 && comparing && !job ? (
+            <CompareRuns items={items} />
           ) : result ? (
             <Results
               key={history[0]}
@@ -3163,6 +3889,45 @@ function App() {
             </>
           ) : (
             <fieldset disabled={busy || !!job}>
+              {tab === 2 && (
+                <button
+                  className="wide"
+                  aria-pressed={comparing}
+                  onClick={() => {
+                    setComparing(!comparing);
+                    void refresh();
+                  }}
+                >
+                  {comparing ? "Back to study" : "Compare saved studies"}
+                </button>
+              )}
+              {tab === 2 && !job && paused.length > 0 && (
+                <section className="recovery">
+                  <small>INTERRUPTED STUDIES · {paused.length}</small>
+                  <p>
+                    Resume with the saved network and training settings. Your
+                    current edits will be replaced.
+                  </p>
+                  <div className="revisionList">
+                    {paused.map((v) => (
+                      <button
+                        className="wide"
+                        key={v.id}
+                        onClick={() => openItem(v)}
+                      >
+                        <span>
+                          <b>Resume · {v.name}</b>
+                          <br />
+                          <small>
+                            {v.engine} · {v.size} cases · {v.id.slice(0, 8)}
+                          </small>
+                        </span>
+                        <ArrowRight />
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
               {tab === 0 ? (
                 <>
                   <div className="projectTools">
@@ -3193,7 +3958,10 @@ function App() {
                             onClick={() => openItem(v)}
                           >
                             <span>
-                              <b>{v.name}</b> · {v.kind}
+                              <b>{v.name}</b> ·{" "}
+                              {v.kind === "paused"
+                                ? "Resume CPU study"
+                                : v.kind}
                               <br />
                               <small>
                                 {v.network} · {v.zones} zones · {v.engine}
@@ -3385,9 +4153,14 @@ function App() {
                       onChange={(e) =>
                         change({
                           engine: e.target.value,
-                          ...(e.target.value === "Free flow"
-                            ? { trucks: 0, reroute: 0 }
+                          ...(e.target.value !== "Meso"
+                            ? { segment_length: 98, free_headway: 1.13 }
                             : {}),
+                          ...(e.target.value === "Free flow"
+                            ? { trucks: 0, reroute: 0, gap: 2.5, headway: 1 }
+                            : e.target.value === "Meso"
+                              ? { gap: 2.5, headway: 1 }
+                              : {}),
                         })
                       }
                     >
@@ -3434,6 +4207,126 @@ function App() {
                       )}
                     </>
                   )}
+                  <details className="trainingOptions">
+                    <summary>Demand &amp; driver settings</summary>
+                    <label>
+                      Departure window (%)
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={cfg.departure_percent ?? 75}
+                        onChange={(e) =>
+                          change({ departure_percent: +e.target.value })
+                        }
+                      />
+                    </label>
+                    <p>
+                      Trips depart during the first{" "}
+                      {Math.max(
+                        1,
+                        Math.floor(
+                          (cfg.horizon * (cfg.departure_percent ?? 75)) / 100,
+                        ),
+                      )}{" "}
+                      seconds.
+                    </p>
+                    {(["departure_alpha", "departure_beta"] as const).map(
+                      (key, i) => (
+                        <label key={key}>
+                          Departure {i ? "β" : "α"}
+                          <input
+                            type="number"
+                            min={0.1}
+                            max={50}
+                            step="any"
+                            value={cfg[key] ?? 1}
+                            onChange={(e) => change({ [key]: +e.target.value })}
+                          />
+                        </label>
+                      ),
+                    )}
+                    <Profile
+                      alpha={cfg.departure_alpha ?? 1}
+                      beta={cfg.departure_beta ?? 1}
+                    />
+                    <label>
+                      OD concentration
+                      <input
+                        type="number"
+                        step="any"
+                        min={0.05}
+                        max={100}
+                        value={cfg.concentration ?? 1.5}
+                        onChange={(e) =>
+                          change({ concentration: +e.target.value })
+                        }
+                      />
+                    </label>
+                    <p>
+                      Lower values concentrate trips on fewer origin–destination
+                      pairs.
+                    </p>
+                    {cfg.engine === "Micro" ? (
+                      <>
+                        <label>
+                          Car headway (s)
+                          <input
+                            type="number"
+                            step="any"
+                            min={1}
+                            max={5}
+                            value={cfg.headway ?? 1}
+                            onChange={(e) =>
+                              change({ headway: +e.target.value })
+                            }
+                          />
+                        </label>
+                        <label>
+                          Minimum gap (m)
+                          <input
+                            type="number"
+                            step="any"
+                            min={0.5}
+                            max={15}
+                            value={cfg.gap ?? 2.5}
+                            onChange={(e) => change({ gap: +e.target.value })}
+                          />
+                        </label>
+                      </>
+                    ) : cfg.engine === "Meso" ? (
+                      <>
+                        <label>
+                          Segment length (m)
+                          <input
+                            type="number"
+                            min={10}
+                            max={1000}
+                            step="any"
+                            value={cfg.segment_length ?? 98}
+                            onChange={(e) =>
+                              change({ segment_length: +e.target.value })
+                            }
+                          />
+                        </label>
+                        <label>
+                          Free-flow headway (s)
+                          <input
+                            type="number"
+                            min={0.2}
+                            max={10}
+                            step="any"
+                            value={cfg.free_headway ?? 1.13}
+                            onChange={(e) =>
+                              change({ free_headway: +e.target.value })
+                            }
+                          />
+                        </label>
+                      </>
+                    ) : (
+                      <p>Select Micro to adjust car headway and gap.</p>
+                    )}
+                  </details>
                   <label>
                     Duration (s)
                     <input
@@ -3523,6 +4416,54 @@ function App() {
                           onChange={(e) => setTest(+e.target.value)}
                         />
                       </label>
+                      <div className="sweep">
+                        <small>EXPERIMENT GRID</small>
+                        <label>
+                          Training sizes
+                          <input
+                            value={sizeGrid}
+                            placeholder={Math.floor(size / 2) + ", " + size}
+                            onChange={(e) => setSizeGrid(e.target.value)}
+                          />
+                        </label>
+                        <label>
+                          Input intervals (s)
+                          <input
+                            value={timeGrid}
+                            placeholder={"5, " + cfg.cadence + ", 60"}
+                            onChange={(e) => setTimeGrid(e.target.value)}
+                          />
+                        </label>
+                        <p>
+                          Separate values with commas. The full training size
+                          and current cadence are always included. Clear both
+                          fields for defaults.
+                        </p>
+                        {gridError ? (
+                          <p role="alert">{gridError}</p>
+                        ) : (
+                          <>
+                            <b>
+                              {cells} combinations · {cells * (neural ? 7 : 5)}{" "}
+                              scores
+                            </b>
+                            <p>
+                              n = {sizes?.join(", ")} · {intervals?.join(", ")}{" "}
+                              s<br />
+                              {size + test} scenarios · up to{" "}
+                              {(cells * (neural ? 7 : 5) + 1) * test} replays
+                            </p>
+                          </>
+                        )}
+                        <button
+                          onClick={() => {
+                            setSizeGrid("");
+                            setTimeGrid("");
+                          }}
+                        >
+                          Reset grid
+                        </button>
+                      </div>
                       <label>
                         ST-GNN + diffusion
                         <input
@@ -3531,14 +4472,61 @@ function App() {
                           onChange={(e) => deep(e.target.checked)}
                         />
                       </label>
+                      {neural && (
+                        <section className="trainingOptions">
+                          <small>NEURAL TRAINING · CPU</small>
+                          {(
+                            [
+                              ["graph_epochs", "ST-GNN epochs", 1, 1000],
+                              ["diffusion_epochs", "Diffusion epochs", 1, 1000],
+                              ["batch", "Batch size", 1, 512],
+                              ["rate", "Learning rate", 0.000001, 0.1],
+                            ] as const
+                          ).map(([key, title, min, max]) => (
+                            <label key={key}>
+                              {title}
+                              <input
+                                type="number"
+                                required
+                                min={min}
+                                max={max}
+                                step={key === "rate" ? "any" : 1}
+                                value={training_config[key] || ""}
+                                onChange={(e) =>
+                                  setTraining({
+                                    ...training_config,
+                                    [key]: +e.target.value,
+                                  })
+                                }
+                              />
+                            </label>
+                          ))}
+                          <p>
+                            {(
+                              cells *
+                              (training_config.graph_epochs +
+                                training_config.diffusion_epochs)
+                            ).toLocaleString()}{" "}
+                            total epochs across all fits. CPU checkpoints every
+                            10 epochs and at each fit’s end.
+                          </p>
+                          <button
+                            className="wide"
+                            onClick={() => setTraining(defaults)}
+                          >
+                            Reset training settings
+                          </button>
+                        </section>
+                      )}
                       <p>
-                        Compare n = {Math.floor(size / 2)} and {size} at the
-                        selected cadence plus 5s and 60s. Demand varies ±50%.{" "}
-                        {test} held-out cases. Each point estimate runs through
-                        the selected engine again. Mean and ridge included.
+                        Score every fit on the same five-second clock. Demand
+                        varies ±50%. {test} held-out cases. Each point estimate
+                        runs through the selected engine again. Mean and ridge
+                        included.
                       </p>
                       <button
                         className="primary wide"
+                        disabled={!!gridError}
                         onClick={() => action("study")}
                       >
                         Train & compare <ArrowRight />
@@ -3576,7 +4564,16 @@ function App() {
             </fieldset>
           )}
           {job && (
-            <button onClick={() => api("study/" + job + "/cancel", {})}>
+            <button
+              onClick={async () => {
+                try {
+                  await api("study/" + job + "/cancel", {});
+                  note("Stopping after the current step…");
+                } catch (e) {
+                  note(String(e));
+                }
+              }}
+            >
               Cancel study
             </button>
           )}

@@ -8,6 +8,22 @@ const html = fs.readFileSync("../demo/index.html", "utf8");
 const pilot = JSON.parse(html.split("window.pilot=")[1].split("</script>")[0]);
 assert.deepStrictEqual(pilot.result, fixture);
 assert.equal(pilot.frames.length, 40);
+const pairedModule = {};
+new Function(
+  "require",
+  "exports",
+  ts.transpileModule(fs.readFileSync("src/PairedLab.tsx", "utf8"), {
+    compilerOptions: {
+      jsx: ts.JsxEmit.ReactJSX,
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText,
+)(
+  (name) =>
+    name === "./evaluation" ? require("./src/evaluation.ts") : require(name),
+  pairedModule,
+);
 const source = fs
   .readFileSync("src/main.tsx", "utf8")
   .split("createRoot(document")[0];
@@ -36,11 +52,13 @@ const {
     "\nreturn {Diagram,Results,Transfer,EpochPanel,Matrix,FreshSimulation,Counterfactual,Streets}",
 )(
   (name) =>
-    name === "./impact"
-      ? require("./src/impact.ts")
-      : name.endsWith(".css")
-        ? {}
-        : require(name.endsWith(".json") ? "./src/" + name : name),
+    name === "./PairedLab"
+      ? pairedModule
+      : name === "./impact" || name === "./queue" || name === "./evaluation"
+        ? require("./src/" + name + ".ts")
+        : name.endsWith(".css")
+          ? {}
+          : require(name.endsWith(".json") ? "./src/" + name : name),
   {},
   { pilot },
 );
@@ -194,3 +212,105 @@ assert(
 console.log(
   "Dynamic matrices, checkpoint controls and saved transfer rendered",
 );
+
+const customLog = renderToStaticMarkup(
+  React.createElement(EpochPanel, {
+    records: [
+      {
+        model: "ST-GNN",
+        step: 5,
+        size: 10,
+        epoch: 1,
+        epochs: 4,
+        loss: 0.5,
+        batch: 3,
+        rate: 0.0012,
+        compute: "cpu",
+      },
+    ],
+  }),
+);
+assert(customLog.includes("batch ≤3") && customLog.includes("lr 0.0012"));
+console.log("Custom training schedule rendered");
+assert(
+  transfer.includes("Cross-city replay") &&
+    transfer.includes("Ingolstadt") &&
+    transfer.includes("Route MLP"),
+);
+
+assert(
+  transfer.includes("Route GNN") &&
+    transfer.includes("Graph diffusion") &&
+    transfer.includes("Diffusion check"),
+);
+assert(
+  transfer.includes("Interval score") &&
+    transfer.includes("Clean demand") &&
+    transfer.includes("Velocity"),
+);
+console.log("Graph transfer and calibration reports rendered");
+
+const pairedReport = renderToStaticMarkup(
+  React.createElement(pairedModule.PairedLab, {
+    ...require("../results/paired-arbon.json"),
+    recorded: true,
+  }),
+);
+assert(
+  pairedReport.includes("0.22079") &&
+    pairedReport.includes("0.22119") &&
+    pairedReport.includes("7 wins") &&
+    pairedReport.includes("0.774"),
+);
+for (const [initialMetric, x, y] of [
+  ["timing", "3.96902", "5.01985"],
+  ["counts", "3.09259", "2.75694"],
+]) {
+  const html = renderToStaticMarkup(
+    React.createElement(pairedModule.PairedLab, {
+      ...require("../results/paired-arbon.json"),
+      recorded: true,
+      initialMetric,
+    }),
+  );
+  if (
+    !html.includes("Shaded area") ||
+    !html.includes(x + "<") ||
+    !html.includes(y + "<") ||
+    html.includes("NaN")
+  )
+    throw Error(initialMetric);
+}
+const roadsReport = renderToStaticMarkup(
+  React.createElement(pairedModule.PairedLab, {
+    ...require("../results/paired-arbon.json"),
+    recorded: true,
+    initialMetric: "spatial",
+  }),
+);
+for (const label of [
+  "36.37012",
+  "43.27398",
+  "33.39",
+  "49.66",
+  "Inspect directed road",
+  "Candidate minus observed occupancy share by road",
+])
+  assert(roadsReport.includes(label), label);
+assert(!/NaN|Infinity/.test(roadsReport));
+const jointReport = renderToStaticMarkup(
+  React.createElement(pairedModule.PairedLab, {
+    ...require("../results/paired-arbon.json"),
+    recorded: true,
+    initialMetric: "joint",
+  }),
+);
+for (const label of [
+  "67.77770",
+  "76.63020",
+  "Try a two-road swap",
+  "Road minimum",
+  "Time minimum",
+])
+  assert(jointReport.includes(label), label);
+assert(!/NaN|Infinity/.test(jointReport));

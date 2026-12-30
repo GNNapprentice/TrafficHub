@@ -1,31 +1,70 @@
 """Paired exploratory comparisons. The final evaluation split stays separate."""
 
+import hashlib
+import json
+from math import gcd
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from math import gcd
 
 import numpy as np
 import torch
-from pydantic import Field
+from pydantic import BaseModel, Field, model_validator
 from torch import nn
 
 from .replay import evaluate
-from .routes import features, calibrate, pooled
+from .routes import calibrate, features, pooled
 from .simulation import Scenario, demand, simulate
 
 torch.set_num_threads(2)
 
 
+class Training(BaseModel, extra="forbid"):
+    graph_epochs: int = Field(default=100, ge=1, le=1000)
+    diffusion_epochs: int = Field(default=220, ge=1, le=1000)
+    batch: int = Field(default=32, ge=1, le=512)
+    rate: float = Field(default=0.003, ge=0.000001, le=0.1)
+
+
 class Study(Scenario):
+    training_config: Training = Field(default_factory=Training)
     project: str = Field(default="", max_length=80)
     size: int = Field(default=64, ge=4, le=512)
     test: int = Field(default=16, ge=1, le=64)
     neural: bool = False
 
+    training_sizes: list[int] | None = Field(default=None, min_length=1, max_length=24)
+    input_intervals: list[int] | None = Field(default=None, min_length=1, max_length=24)
+
+    @property
+    def sizes(self):
+        return sorted(set(self.training_sizes or [self.size // 2, self.size]))
+
+    @property
+    def intervals(self):
+        return sorted(set(self.input_intervals or [5, self.cadence, 60]))
+
+    @model_validator(mode="after")
+    def check_grid(self):
+        if min(self.sizes) < 2 or max(self.sizes) != self.size:
+            raise ValueError(
+                "Training sizes must start at 2 or above and include the full training count as their maximum."
+            )
+        if (
+            min(self.intervals) < 1
+            or max(self.intervals) > self.horizon
+            or self.cadence not in self.intervals
+        ):
+            raise ValueError(
+                "Use intervals within the simulation and include the selected cadence."
+            )
+        if len(self.sizes) * len(self.intervals) > 24:
+            raise ValueError("Use at most 24 training size and interval combinations.")
+        return self
+
     @property
     def clock(self):
         # Finest common timeline needed for input and replay comparisons.
-        return gcd(5, self.cadence)
+        return gcd(5, *self.intervals)
 
 
 def adjacency(network, edges):
@@ -53,9 +92,27 @@ class Encoder(nn.Module):
         return self.readout(self.temporal(features))
 
 
+def atomic_save(data, path):
+    tmp = path.with_suffix(".tmp")
+    torch.save(data, tmp)
+    tmp.replace(path)
+
+
 def neural_fit(
-    x, y, test, a, seed, diffuse, log=lambda *args: None, checkpoint=None, device="cpu"
+    x,
+    y,
+    test,
+    a,
+    seed,
+    diffuse,
+    log=lambda *args: None,
+    checkpoint=None,
+    device="cpu",
+    *,
+    config=None,
+    recover=False,
 ):
+    config = config or Training()
     torch.manual_seed(seed)
     train, truth, query = [
         torch.as_tensor(z, dtype=torch.float32, device=device) for z in (x, y, test)
@@ -66,14 +123,34 @@ def neural_fit(
     encoder, head = modules(a, truth.shape[1], diffuse)
     encoder.to(device)
     head.to(device)
-    optim = torch.optim.AdamW([*encoder.parameters(), *head.parameters()], lr=0.003)
+    optim = torch.optim.AdamW(
+        [*encoder.parameters(), *head.parameters()], lr=config.rate
+    )
     steps = 32
     alpha = 1 - torch.linspace(0.001, 0.30, steps, device=query.device)
     bar = alpha.cumprod(0)
-    epochs = 220 if diffuse else 100
-    for epoch in range(1, epochs + 1):
+    epochs = config.diffusion_epochs if diffuse else config.graph_epochs
+    losses = []
+    if recover:
+        partial = checkpoint.with_suffix(".partial")
+        saved = checkpoint if checkpoint.exists() else partial
+        if saved.exists():
+            state = torch.load(saved, map_location="cpu", weights_only=True)
+            encoder.load_state_dict(state["encoder"])
+            head.load_state_dict(state["head"])
+            losses = state["losses"]
+            if len(losses) < epochs:
+                optim.load_state_dict(state["optimizer"])
+            torch.set_rng_state(state["rng"])
+            for i, loss_value in enumerate(losses, 1):
+                log(i, epochs, loss_value)
+            if len(losses) == epochs:
+                partial.unlink(missing_ok=True)
+                return predict(encoder, head, query, mean, std, diffuse)
+
+    for epoch in range(len(losses) + 1, epochs + 1):
         total = 0.0
-        for idx in torch.randperm(len(train), device=device).split(32):
+        for idx in torch.randperm(len(train), device=device).split(config.batch):
             context = encoder(train[idx])
             label = target[idx]
             if diffuse:
@@ -87,15 +164,27 @@ def neural_fit(
             loss.backward()
             optim.step()
             total += float(loss.detach()) * len(idx)
-        log(epoch, epochs, total / len(train))
-    if checkpoint:
+        losses.append(total / len(train))
+        if recover and (epoch % 10 == 0 or epoch == epochs):
+            state = dict(
+                encoder=encoder.state_dict(),
+                head=head.state_dict(),
+                mean=mean,
+                std=std,
+                losses=losses,
+                rng=torch.get_rng_state(),
+            )
+            if epoch == epochs:
+                atomic_save(state, checkpoint)
+                partial.unlink(missing_ok=True)
+            else:
+                atomic_save(dict(state, optimizer=optim.state_dict()), partial)
+        log(epoch, epochs, losses[-1])
+    if checkpoint and not recover:
         torch.save(
-            {
-                "encoder": encoder.state_dict(),
-                "head": head.state_dict(),
-                "mean": mean,
-                "std": std,
-            },
+            dict(
+                encoder=encoder.state_dict(), head=head.state_dict(), mean=mean, std=std
+            ),
             checkpoint,
         )
     return predict(encoder, head, query, mean, std, diffuse)
@@ -146,9 +235,36 @@ def predict(encoder, head, query, mean, std, diffuse):
         return (mean + std * head(context)).clamp(min=0).cpu().numpy(), None
 
 
+def signature(s):
+    # Preserve recovery records written before driver controls existed.
+    defaults = {"gap": 2.5, "headway": 1, "concentration": 1.5, "departure_percent": 75}
+    defaults.update(
+        training_sizes=None,
+        input_intervals=None,
+        departure_alpha=1,
+        departure_beta=1,
+        segment_length=98,
+        free_headway=1.13,
+    )
+    skip = {key for key, value in defaults.items() if getattr(s, key) == value}
+    return hashlib.sha256(s.model_dump_json(exclude=skip).encode()).hexdigest()
+
+
 def study(
-    s, progress=lambda *args: None, cache=None, on_epoch=lambda record: None, fit=None
+    s,
+    progress=lambda *args: None,
+    cache=None,
+    on_epoch=lambda record: None,
+    fit=None,
+    recover=False,
 ):
+    if recover and (fit is not None or cache is None):
+        raise ValueError("Recovery requires local CPU storage.")
+    if fit is not None and s.neural and s.training_config != Training():
+        raise ValueError("Custom training settings require CPU mode.")
+    local_options = (
+        dict(config=s.training_config, recover=recover) if fit is None else {}
+    )
     fit = fit or neural_fit
     history = []
     paths = list(s.network.paths())
@@ -179,7 +295,21 @@ def study(
         config = cache / "settings.json"
         if config.exists() and Study.model_validate_json(config.read_text()) != s:
             raise ValueError("Study cache settings changed. Use a fresh dataset.")
-        config.write_text(s.model_dump_json())
+        if not config.exists():
+            tmp = config.with_suffix(".tmp")
+            tmp.write_text(s.model_dump_json())
+            tmp.replace(config)
+        if recover:
+            marker = cache / "resume.json"
+            if marker.exists():
+                if json.loads(marker.read_text())["signature"] != signature(s):
+                    raise ValueError(
+                        "Saved study settings do not match the checkpoint."
+                    )
+            else:
+                tmp = marker.with_suffix(".tmp")
+                tmp.write_text(json.dumps(dict(signature=signature(s))))
+                tmp.replace(marker)
     with TemporaryDirectory() as directory:
         for i, seed in enumerate(seeds):
             progress(i / n * 0.45, f"Scenario {i + 1} / {n}")
@@ -211,11 +341,7 @@ def study(
     y = np.asarray(y)
     # Fixed test prefix, disjoint nested training subsets.
     rows = []
-    cells = [
-        (step, size)
-        for step in sorted({5, s.cadence, 60})
-        for size in (s.size // 2, s.size)
-    ]
+    cells = [(step, size) for step in s.intervals for size in s.sizes]
     for i, (step, size) in enumerate(cells):
         progress(0.45 + 0.25 * i / len(cells), f"Fitting {size} runs · {step}s")
         obs = x[: s.test + size, step // s.clock - 1 :: step // s.clock]
@@ -249,6 +375,9 @@ def study(
                         epoch=epoch,
                         epochs=epochs,
                         loss=loss,
+                        batch=min(size, s.training_config.batch),
+                        rate=s.training_config.rate,
+                        compute="cpu" if fit is neural_fit else "remote",
                     )
                     history.append(record)
                     on_epoch(record)
@@ -266,6 +395,7 @@ def study(
                     s.seed,
                     name == "Diffusion",
                     log,
+                    **local_options,
                     checkpoint=cache / f"{name}-{step}-{size}.pt" if cache else None,
                 )
         for model, (values, samples) in preds.items():

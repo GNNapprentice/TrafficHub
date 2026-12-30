@@ -6,8 +6,9 @@ from uuid import UUID, uuid4
 import numpy as np
 from pydantic import BaseModel, Field
 
+from .inductive import graph_transfer, inputs, intervals, route_graph
 from .replay import evaluate
-from .routes import calibrate, features
+from .routes import calibrate, features, route_mlp
 from .study import Study
 
 
@@ -50,13 +51,19 @@ def catalog(root):
             key = p.stem if kind == "draft" else p.parent.name
             if len(key) != 32:
                 continue
+            entry_kind = kind
             if kind == "study" and not (root / (key + ".json")).exists():
+                if not (p.parent / "resume.json").is_file():
+                    continue
+                entry_kind = "paused"
+            try:
+                obj = json.loads(p.read_text())
+            except (OSError, ValueError):
                 continue
-            obj = json.loads(p.read_text())
             s = obj["settings"] if kind == "draft" else obj
             rows.append(
                 {
-                    "kind": kind,
+                    "kind": entry_kind,
                     "id": key,
                     "name": obj.get("name")
                     or s.get("project")
@@ -71,7 +78,7 @@ def catalog(root):
     return sorted(rows, key=lambda r: -r["time"])
 
 
-def transfer(root, pair):
+def transfer(root, pair, objective="velocity"):
     def config(key):
         folder = root / "datasets" / key.hex
         if (
@@ -82,17 +89,28 @@ def transfer(root, pair):
         return Study.model_validate_json((folder / "settings.json").read_text())
 
     a, b = config(pair.source), config(pair.target)
-    if a.network == b.network:
-        raise ValueError("Choose different networks or connector layouts.")
-    if (a.engine, a.horizon, a.demand, a.reroute, a.trucks) != (
-        b.engine,
-        b.horizon,
-        b.demand,
-        b.reroute,
-        b.trucks,
+    if a.network.model_dump(exclude={"source", "bounds"}) == b.network.model_dump(
+        exclude={"source", "bounds"}
     ):
+        raise ValueError("Choose different networks or connector layouts.")
+    protocol = (
+        "engine",
+        "horizon",
+        "demand",
+        "reroute",
+        "trucks",
+        "headway",
+        "gap",
+        "departure_percent",
+        "departure_alpha",
+        "departure_beta",
+        "segment_length",
+        "free_headway",
+        "concentration",
+    )
+    if any(getattr(a, k) != getattr(b, k) for k in protocol):
         raise ValueError(
-            "Match engine, duration, vehicle mix, rerouting and demand to isolate network changes."
+            "Match engine, duration, vehicle settings, rerouting and demand distribution to isolate network changes."
         )
     size = min(a.size, b.size)
     test = min(8, b.test)
@@ -120,22 +138,47 @@ def transfer(root, pair):
         return features(s.network, edges, x, 5), np.asarray(ys), seeds, x, edges
 
     query, truth, seeds, original, edges = batch(pair.target, b, range(test))
+    q = inputs(b.network, edges, original, query)
+    graph = route_graph(b.network, edges)
+    cap = b.demand * 3 // 2
     rows = []
     for name, key, s in [
         ("Transferred", pair.source, a),
         ("Target fit", pair.target, b),
     ]:
-        train, y, ids, _, _ = batch(key, s, range(s.test, s.test + size))
+        train, y, ids, frames, links = batch(key, s, range(s.test, s.test + size))
         if set(ids) & set(seeds):
             raise ValueError("Training and test seeds overlap. Change the seed.")
-        pred = calibrate(train, y, query)
-        rows.append(
-            {
-                "model": name,
-                "estimates": pred.round(3).tolist(),
-                "mae": float(np.abs(pred - truth).mean()),
-            }
+        point, draws, clipped = graph_transfer(
+            inputs(s.network, links, frames, train),
+            y,
+            route_graph(s.network, links),
+            q,
+            graph,
+            a.seed,
+            cap,
+            objective,
         )
+        for method, pred in (
+            ("Route ridge", calibrate(train, y, query)),
+            ("Route MLP", route_mlp(train, y, query, a.seed)),
+            ("Route GNN", point),
+            ("Graph diffusion", draws.mean(axis=0)),
+        ):
+            # Keep a bounded projection for out-of-distribution replay.
+            factor = np.maximum(1, pred.sum(1, keepdims=True) / cap)
+            pred = pred / factor
+            rows.append(
+                dict(
+                    model=f"{method} · {name}",
+                    uncertainty=dict(**intervals(draws, truth), capped_draws=clipped)
+                    if method == "Graph diffusion"
+                    else None,
+                    estimates=pred.round(3).tolist(),
+                    capped=int((factor > 1).sum()),
+                    mae=float(np.abs(pred - truth).mean()),
+                )
+            )
     result = evaluate(
         {"truth": truth.tolist(), "seeds": seeds, "edges": edges, "rows": rows},
         b,
@@ -148,6 +191,9 @@ def transfer(root, pair):
         "scores": [
             {
                 "name": r["model"],
+                "capped": r["capped"],
+                "uncertainty": r["uncertainty"],
+                "case_mae": [v["mae"] for v in r["replay"]["cases"]],
                 "od": r["mae"],
                 "traffic": r["replay"]["mae"],
                 "rmse": r["replay"]["rmse"],
@@ -158,7 +204,7 @@ def transfer(root, pair):
 
 
 class Fresh(Reference):
-    row: int = Field(ge=0, le=41)
+    row: int = Field(ge=0, le=167)
     seed: int = Field(ge=0, le=10000000)
 
 
@@ -227,3 +273,70 @@ def fresh(root, req):
         "control": r["replay"]["control"]["mae"],
         "od": float(np.abs(output[0] - y).mean()),
     }
+
+
+class Comparison(BaseModel):
+    ids: list[UUID] = Field(min_length=2, max_length=8)
+
+
+def compare_studies(root, request):
+    if len(set(request.ids)) != len(request.ids):
+        raise ValueError("Choose distinct studies.")
+    output = []
+    for key in request.ids:
+        path = root / (key.hex + ".json")
+        if not path.is_file():
+            raise ValueError("Select completed studies.")
+        result = json.loads(path.read_text())
+        settings = Study.model_validate(result["settings"])
+        output.append(
+            dict(
+                id=key.hex,
+                name=settings.project or settings.network.source,
+                network=settings.network.source,
+                control=result["replay"]["control"]["mae"],
+                settings=settings.model_dump(exclude={"network"}),
+                scores=[
+                    dict(
+                        model=r["model"],
+                        size=r["size"],
+                        step=r["step"],
+                        od=r["mae"],
+                        traffic=r["replay"]["mae"],
+                        rmse=r["replay"]["rmse"],
+                    )
+                    for r in result["rows"]
+                ],
+            )
+        )
+    return output
+
+
+def save_comparison(root, request):
+    data = compare_studies(root, request)
+    folder = root / "comparisons"
+    folder.mkdir(exist_ok=True, parents=True)
+    key = "-".join(k.hex for k in request.ids)
+    from uuid import NAMESPACE_OID, uuid5
+
+    path = folder / (uuid5(NAMESPACE_OID, key).hex + ".json")
+    if not path.exists():
+        from tempfile import NamedTemporaryFile
+
+        with NamedTemporaryFile(mode="w", dir=folder, delete=False) as stream:
+            stream.write(request.model_dump_json())
+        from pathlib import Path
+
+        Path(stream.name).replace(path)
+    return data
+
+
+def saved_views(root):
+    return [
+        [k.hex for k in Comparison.model_validate_json(p.read_text()).ids]
+        for p in sorted(
+            (root / "comparisons").glob("*.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+    ]

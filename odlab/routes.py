@@ -1,6 +1,7 @@
 """Shared path features for fixed-route, multi-zone problems."""
 
 import math
+
 import numpy as np
 from scipy.optimize import nnls
 
@@ -68,3 +69,40 @@ def pooled(x, y, q):
     z = (z - center) / std
     w = np.linalg.solve(z.T @ z + np.eye(z.shape[1]) * 2, z.T @ (y - y.mean(0)))
     return (y.mean(0) + (q.sum(1) - center) / std @ w).clip(0)
+
+
+def route_mlp(features_train, labels, query, seed):
+    """One shared nonlinear regressor across OD pairs, irrespective of zone count."""
+    import torch
+    from torch import nn
+
+    x = features_train.reshape(-1, features_train.shape[-1])
+    center, scale = x.mean(0), x.std(0).clip(0.01)
+
+    def encode(values):
+        return torch.tensor(
+            ((values - center) / scale).clip(-6, 6), dtype=torch.float32
+        )
+
+    x = encode(x)
+    y = torch.tensor(labels.reshape(-1, 1), dtype=torch.float32)
+    mean, std = y.mean(), y.std().clamp_min(1)
+    target = (y - mean) / std
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(int(seed))
+        net = nn.Sequential(
+            nn.Linear(x.shape[-1], 32),
+            nn.SiLU(),
+            nn.Linear(32, 16),
+            nn.SiLU(),
+            nn.Linear(16, 1),
+        )
+        optimizer = torch.optim.AdamW(net.parameters(), lr=0.005)
+        for _ in range(120):
+            ids = torch.randint(len(x), (min(1024, len(x)),))
+            loss = (net(x[ids]) - target[ids]).square().mean()
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+        with torch.no_grad():
+            return (net(encode(query)).squeeze(-1) * std + mean).clamp_min(0).numpy()

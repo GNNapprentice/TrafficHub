@@ -1,6 +1,6 @@
-import os
 import json
 import math
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,6 +17,14 @@ from .network import Network
 
 class Scenario(BaseModel, extra="forbid"):
     network: Network
+    departure_percent: int = Field(default=75, ge=1, le=100)
+    concentration: float = Field(default=1.5, ge=0.05, le=100)
+    headway: float = Field(default=1, ge=1, le=5)
+    gap: float = Field(default=2.5, ge=0.5, le=15)
+    departure_alpha: float = Field(default=1, ge=0.1, le=50)
+    departure_beta: float = Field(default=1, ge=0.1, le=50)
+    segment_length: float = Field(default=98, ge=10, le=1000)
+    free_headway: float = Field(default=1.13, ge=0.2, le=10)
     reroute: int = Field(default=0, ge=0, le=3600)
     trucks: int = Field(default=0, ge=0, le=100)
     engine: Literal["Free flow", "Micro", "Meso"] = "Free flow"
@@ -47,19 +55,25 @@ def demand(s, seed, total=None):
         if total is not None
         else int(rng.integers(max(1, s.demand // 2), s.demand * 3 // 2 + 1))
     )
-    return rng.multinomial(size, rng.dirichlet(np.ones(s.network.pairs) * 1.5))
+    return rng.multinomial(
+        size, rng.dirichlet(np.ones(s.network.pairs) * s.concentration)
+    )
 
 
 def schedule(s, y, seed):
     rng = np.random.default_rng([seed, 37])
     pairs = np.repeat(np.arange(s.network.pairs), y)
     rng.shuffle(pairs)
-    return list(
-        zip(
-            np.sort(rng.integers(0, s.horizon * 3 // 4, len(pairs))).tolist(),
-            pairs.tolist(),
+    span = max(1, s.horizon * s.departure_percent // 100)
+    if s.departure_alpha == s.departure_beta == 1:
+        times = rng.integers(0, span, len(pairs))
+    else:
+        times = (
+            (span * rng.beta(s.departure_alpha, s.departure_beta, len(pairs)))
+            .astype(int)
+            .clip(0, span - 1)
         )
-    )
+    return list(zip(np.sort(times).tolist(), pairs.tolist()))
 
 
 def free(s, paths, trips):
@@ -109,6 +123,16 @@ def write_project(root, s, paths, trips, seed, y):
             },
         )
     routes = ET.Element("routes")
+    custom = s.engine == "Micro" and (s.headway != 1 or s.gap != 2.5)
+    if custom:
+        ET.SubElement(
+            routes,
+            "vType",
+            id="passenger",
+            vClass="passenger",
+            tau=str(s.headway),
+            minGap=str(s.gap),
+        )
     if s.trucks:
         ET.SubElement(
             routes,
@@ -128,6 +152,8 @@ def write_project(root, s, paths, trips, seed, y):
         )
         if s.trucks and fleet.integers(100) < s.trucks:
             vehicle.set("type", "freight")
+        elif custom:
+            vehicle.set("type", "passenger")
     config = ET.Element("configuration")
     for key, options in {
         "input": {"net-file": "city.net.xml", "route-files": "trips.rou.xml"},
@@ -138,6 +164,10 @@ def write_project(root, s, paths, trips, seed, y):
         group = ET.SubElement(config, key)
         for name, val in options.items():
             ET.SubElement(group, name, value=str(val))
+    if s.engine == "Meso":
+        meso = config.find("mesoscopic")
+        ET.SubElement(meso, "meso-edgelength", value=str(s.segment_length))
+        ET.SubElement(meso, "meso-tauff", value=str(s.free_headway))
     if s.reroute:
         group = ET.SubElement(config, "routing")
         ET.SubElement(group, "device.rerouting.probability", value="1")

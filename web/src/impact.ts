@@ -83,3 +83,30 @@ export function braess(demand: number) {
     shortcut,
   };
 }
+
+export function adjustRoad(
+  net: Net,
+  pair: number[],
+  both: boolean,
+  kind: string,
+  value: number,
+): Net {
+  const [a, b] = pair;
+  const match = ([u, v]: number[]) =>
+    (u === a && v === b) || (both && u === b && v === a);
+  const selected = net.roads.filter(match);
+  if (a === b || !selected.length)
+    throw Error("Pick an existing directed road.");
+  if (kind === "Set lanes") {
+    if (!Number.isInteger(value) || value < 1 || value > 12)
+      throw Error("Use 1–12 lanes.");
+    const lanes = { ...net.lanes };
+    for (const [u, v] of selected) lanes[u + ":" + v] = value;
+    return { ...net, lanes };
+  }
+  if (!(value >= 4 && value <= 216)) throw Error("Use 4–216 km/h.");
+  return {
+    ...net,
+    roads: net.roads.map((r) => (match(r) ? [r[0], r[1], value / 3.6] : r)),
+  };
+}

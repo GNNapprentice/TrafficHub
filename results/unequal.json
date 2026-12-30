@@ -1,0 +1,791 @@
+{
+  "objective": "velocity",
+  "engine": "Micro",
+  "horizon": 180,
+  "cadence": 5,
+  "demand": 60,
+  "sumo": "1.29.0",
+  "networks": [
+    {
+      "city": "Arbon",
+      "junctions": 383,
+      "roads": 755,
+      "zones": [
+        33,
+        168,
+        217,
+        225
+      ],
+      "sha256": "804bf92baeb152b0e5a5e94ad085750cd10e265926c81d5895c3ef2ce5392042"
+    },
+    {
+      "city": "Ingolstadt",
+      "junctions": 16,
+      "roads": 25,
+      "zones": [
+        0,
+        5,
+        10
+      ],
+      "sha256": "c4478d0c3c16926410ad80cda884ccdd4935d7cb4566e15aee8d7cf03cfda306"
+    }
+  ],
+  "runs": [
+    {
+      "seed": 42,
+      "source": "Arbon",
+      "target": "Ingolstadt",
+      "size": 16,
+      "test": 3,
+      "control": 0.7229344729344729,
+      "scores": [
+        {
+          "name": "Route ridge \u00b7 Transferred",
+          "capped": 1,
+          "uncertainty": null,
+          "case_mae": [
+            0.7841880341880342,
+            1.0320512820512822,
+            0.8418803418803419
+          ],
+          "od": 6.412126711867927,
+          "traffic": 0.8860398860398861,
+          "rmse": 1.4267489392365202
+        },
+        {
+          "name": "Route MLP \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.7393162393162394,
+            1.3418803418803418,
+            0.6410256410256411
+          ],
+          "od": 5.5298776096767845,
+          "traffic": 0.9074074074074073,
+          "rmse": 1.4772732253500644
+        },
+        {
+          "name": "Route GNN \u00b7 Transferred",
+          "capped": 2,
+          "uncertainty": null,
+          "case_mae": [
+            1.6388888888888888,
+            0.7948717948717948,
+            1.205128205128205
+          ],
+          "od": 8.38728771607081,
+          "traffic": 1.2129629629629628,
+          "rmse": 2.0182571251854466
+        },
+        {
+          "name": "Graph diffusion \u00b7 Transferred",
+          "capped": 1,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.4444444444444444,
+            "width": 12.14994517366091,
+            "interval_score": 77.67233824133874,
+            "capped_draws": 177
+          },
+          "case_mae": [
+            2.1538461538461537,
+            0.8034188034188035,
+            1.2371794871794872
+          ],
+          "od": 8.79867606692844,
+          "traffic": 1.3981481481481481,
+          "rmse": 2.364113224664026
+        },
+        {
+          "name": "Route ridge \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.7863247863247863,
+            0.8846153846153846,
+            0.7371794871794872
+          ],
+          "od": 5.898538100455987,
+          "traffic": 0.8027065527065527,
+          "rmse": 1.275173861113996
+        },
+        {
+          "name": "Route MLP \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.7051282051282052,
+            0.9358974358974359,
+            0.8397435897435898
+          ],
+          "od": 5.181002246008979,
+          "traffic": 0.826923076923077,
+          "rmse": 1.2945755775256715
+        },
+        {
+          "name": "Route GNN \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.9252136752136753,
+            1.3098290598290598,
+            1.205128205128205
+          ],
+          "od": 4.828650871912639,
+          "traffic": 1.1467236467236468,
+          "rmse": 1.9705813566536354
+        },
+        {
+          "name": "Graph diffusion \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.7777777777777778,
+            "width": 14.057351078755323,
+            "interval_score": 19.677512171698943,
+            "capped_draws": 33
+          },
+          "case_mae": [
+            0.6367521367521367,
+            0.7713675213675214,
+            0.7799145299145299
+          ],
+          "od": 4.026121435893907,
+          "traffic": 0.7293447293447293,
+          "rmse": 1.217161238900369
+        }
+      ]
+    },
+    {
+      "seed": 42,
+      "source": "Ingolstadt",
+      "target": "Arbon",
+      "size": 16,
+      "test": 3,
+      "control": 0.19528619528619529,
+      "scores": [
+        {
+          "name": "Route ridge \u00b7 Transferred",
+          "capped": 3,
+          "uncertainty": null,
+          "case_mae": [
+            0.3333333333333333,
+            0.31414141414141417,
+            0.31287878787878787
+          ],
+          "od": 4.535940897740848,
+          "traffic": 0.32011784511784513,
+          "rmse": 0.8230169514395814
+        },
+        {
+          "name": "Route MLP \u00b7 Transferred",
+          "capped": 3,
+          "uncertainty": null,
+          "case_mae": [
+            0.39065656565656565,
+            0.3164141414141414,
+            0.36893939393939396
+          ],
+          "od": 5.483894947502348,
+          "traffic": 0.3586700336700337,
+          "rmse": 0.9879322350293571
+        },
+        {
+          "name": "Route GNN \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.12297979797979798,
+            0.24065656565656565,
+            0.16792929292929293
+          ],
+          "od": 3.3552155128369727,
+          "traffic": 0.1771885521885522,
+          "rmse": 0.5403733588949098
+        },
+        {
+          "name": "Graph diffusion \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.4722222222222222,
+            "width": 3.0459059474653447,
+            "interval_score": 47.57605296723907,
+            "capped_draws": 0
+          },
+          "case_mae": [
+            0.11085858585858586,
+            0.27121212121212124,
+            0.15934343434343434
+          ],
+          "od": 3.5351045036481485,
+          "traffic": 0.18047138047138048,
+          "rmse": 0.5710466496655734
+        },
+        {
+          "name": "Route ridge \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.16111111111111112,
+            0.25555555555555554,
+            0.2101010101010101
+          ],
+          "od": 2.5807856390524835,
+          "traffic": 0.20892255892255893,
+          "rmse": 0.5735470590598726
+        },
+        {
+          "name": "Route MLP \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.11464646464646465,
+            0.27954545454545454,
+            0.1946969696969697
+          ],
+          "od": 2.4360045658217535,
+          "traffic": 0.1962962962962963,
+          "rmse": 0.5688312786486196
+        },
+        {
+          "name": "Route GNN \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.1111111111111111,
+            0.27954545454545454,
+            0.18156565656565657
+          ],
+          "od": 2.448381815933519,
+          "traffic": 0.19074074074074074,
+          "rmse": 0.5310240408743582
+        },
+        {
+          "name": "Graph diffusion \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.7777777777777778,
+            "width": 6.351576213463622,
+            "interval_score": 13.018157930266007,
+            "capped_draws": 2
+          },
+          "case_mae": [
+            0.13080808080808082,
+            0.2676767676767677,
+            0.1967171717171717
+          ],
+          "od": 2.4663608577102423,
+          "traffic": 0.19840067340067338,
+          "rmse": 0.5608585290091339
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "source": "Arbon",
+      "target": "Ingolstadt",
+      "size": 16,
+      "test": 3,
+      "control": 0.6816239316239315,
+      "scores": [
+        {
+          "name": "Route ridge \u00b7 Transferred",
+          "capped": 1,
+          "uncertainty": null,
+          "case_mae": [
+            0.9316239316239316,
+            1.4337606837606838,
+            0.4551282051282051
+          ],
+          "od": 4.795658768010449,
+          "traffic": 0.9401709401709403,
+          "rmse": 1.5349675423686835
+        },
+        {
+          "name": "Route MLP \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.7200854700854701,
+            1.0064102564102564,
+            0.4166666666666667
+          ],
+          "od": 3.837282352977329,
+          "traffic": 0.7143874643874644,
+          "rmse": 1.1580881189132766
+        },
+        {
+          "name": "Route GNN \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.8397435897435898,
+            1.0940170940170941,
+            0.8397435897435898
+          ],
+          "od": 6.363547593355179,
+          "traffic": 0.9245014245014246,
+          "rmse": 1.460300870532724
+        },
+        {
+          "name": "Graph diffusion \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.6666666666666666,
+            "width": 14.8753343032466,
+            "interval_score": 73.72459828919835,
+            "capped_draws": 139
+          },
+          "case_mae": [
+            1.1623931623931625,
+            1.2094017094017093,
+            1.3311965811965811
+          ],
+          "od": 9.094321992662218,
+          "traffic": 1.2343304843304843,
+          "rmse": 1.9105718778116931
+        },
+        {
+          "name": "Route ridge \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.9230769230769231,
+            1.5341880341880343,
+            0.5
+          ],
+          "od": 4.818031650354277,
+          "traffic": 0.9857549857549858,
+          "rmse": 1.5725566676385538
+        },
+        {
+          "name": "Route MLP \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            1.0555555555555556,
+            1.5769230769230769,
+            0.5128205128205128
+          ],
+          "od": 4.187352630827162,
+          "traffic": 1.0484330484330484,
+          "rmse": 1.6777409856157222
+        },
+        {
+          "name": "Route GNN \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.8482905982905983,
+            1.1175213675213675,
+            0.45726495726495725
+          ],
+          "od": 3.827932432293892,
+          "traffic": 0.8076923076923078,
+          "rmse": 1.2793561414837296
+        },
+        {
+          "name": "Graph diffusion \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.9444444444444444,
+            "width": 13.240238333245117,
+            "interval_score": 14.33907607975934,
+            "capped_draws": 33
+          },
+          "case_mae": [
+            0.7863247863247863,
+            1.3247863247863247,
+            0.41239316239316237
+          ],
+          "od": 3.244551526175605,
+          "traffic": 0.8411680911680911,
+          "rmse": 1.3875206936163782
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "source": "Ingolstadt",
+      "target": "Arbon",
+      "size": 16,
+      "test": 3,
+      "control": 0.19604377104377105,
+      "scores": [
+        {
+          "name": "Route ridge \u00b7 Transferred",
+          "capped": 3,
+          "uncertainty": null,
+          "case_mae": [
+            0.33914141414141413,
+            0.2631313131313131,
+            0.3484848484848485
+          ],
+          "od": 4.229883180888716,
+          "traffic": 0.31691919191919193,
+          "rmse": 0.8612984481786884
+        },
+        {
+          "name": "Route MLP \u00b7 Transferred",
+          "capped": 1,
+          "uncertainty": null,
+          "case_mae": [
+            0.21641414141414142,
+            0.27904040404040403,
+            0.11060606060606061
+          ],
+          "od": 4.184057662056552,
+          "traffic": 0.20202020202020202,
+          "rmse": 0.605112895385329
+        },
+        {
+          "name": "Route GNN \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.21843434343434343,
+            0.2904040404040404,
+            0.10782828282828283
+          ],
+          "od": 4.021886290775405,
+          "traffic": 0.20555555555555557,
+          "rmse": 0.6652763279965646
+        },
+        {
+          "name": "Graph diffusion \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.6666666666666666,
+            "width": 4.83040332705455,
+            "interval_score": 25.38473119441058,
+            "capped_draws": 0
+          },
+          "case_mae": [
+            0.223989898989899,
+            0.28106060606060607,
+            0.11641414141414141
+          ],
+          "od": 2.7121766263412104,
+          "traffic": 0.20715488215488218,
+          "rmse": 0.6173010659804551
+        },
+        {
+          "name": "Route ridge \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.23156565656565656,
+            0.2553030303030303,
+            0.1436868686868687
+          ],
+          "od": 2.8004899330184885,
+          "traffic": 0.21018518518518517,
+          "rmse": 0.5931000562870288
+        },
+        {
+          "name": "Route MLP \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.26994949494949494,
+            0.26212121212121214,
+            0.1361111111111111
+          ],
+          "od": 2.918307065963745,
+          "traffic": 0.22272727272727275,
+          "rmse": 0.6403912945231299
+        },
+        {
+          "name": "Route GNN \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.2611111111111111,
+            0.27121212121212124,
+            0.12121212121212122
+          ],
+          "od": 3.001966502931383,
+          "traffic": 0.21784511784511784,
+          "rmse": 0.6102381276113222
+        },
+        {
+          "name": "Graph diffusion \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.6666666666666666,
+            "width": 7.070113299595604,
+            "interval_score": 22.11073120277272,
+            "capped_draws": 31
+          },
+          "case_mae": [
+            0.2558080808080808,
+            0.25353535353535356,
+            0.14696969696969697
+          ],
+          "od": 2.93509394592709,
+          "traffic": 0.2187710437710438,
+          "rmse": 0.6160726049301775
+        }
+      ]
+    },
+    {
+      "seed": 107,
+      "source": "Arbon",
+      "target": "Ingolstadt",
+      "size": 16,
+      "test": 3,
+      "control": 0.594017094017094,
+      "scores": [
+        {
+          "name": "Route ridge \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            1.205128205128205,
+            0.6688034188034188,
+            0.7585470085470085
+          ],
+          "od": 4.332251479258338,
+          "traffic": 0.8774928774928775,
+          "rmse": 1.473411066518835
+        },
+        {
+          "name": "Route MLP \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.7414529914529915,
+            0.6923076923076923,
+            0.5726495726495726
+          ],
+          "od": 3.48388934135437,
+          "traffic": 0.6688034188034188,
+          "rmse": 1.0830867569483633
+        },
+        {
+          "name": "Route GNN \u00b7 Transferred",
+          "capped": 2,
+          "uncertainty": null,
+          "case_mae": [
+            1.108974358974359,
+            1.2457264957264957,
+            1.455128205128205
+          ],
+          "od": 9.01874272028605,
+          "traffic": 1.26994301994302,
+          "rmse": 2.1428673178431605
+        },
+        {
+          "name": "Graph diffusion \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.7777777777777778,
+            "width": 15.619517562786733,
+            "interval_score": 94.63510298530261,
+            "capped_draws": 191
+          },
+          "case_mae": [
+            0.938034188034188,
+            1.141025641025641,
+            1.3376068376068375
+          ],
+          "od": 9.412081797917685,
+          "traffic": 1.1388888888888886,
+          "rmse": 2.015078487439462
+        },
+        {
+          "name": "Route ridge \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.7243589743589743,
+            0.5876068376068376,
+            0.6260683760683761
+          ],
+          "od": 3.3229854909210736,
+          "traffic": 0.646011396011396,
+          "rmse": 1.0074508747116482
+        },
+        {
+          "name": "Route MLP \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.6495726495726496,
+            0.5170940170940171,
+            0.6175213675213675
+          ],
+          "od": 3.9236436949835882,
+          "traffic": 0.5947293447293448,
+          "rmse": 0.95444678268024
+        },
+        {
+          "name": "Route GNN \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.6987179487179487,
+            0.8803418803418803,
+            1.0064102564102564
+          ],
+          "od": 4.574294699562921,
+          "traffic": 0.8618233618233617,
+          "rmse": 1.4317323597158618
+        },
+        {
+          "name": "Graph diffusion \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.7222222222222222,
+            "width": 11.82558605497082,
+            "interval_score": 18.25728137054378,
+            "capped_draws": 0
+          },
+          "case_mae": [
+            0.6987179487179487,
+            0.7863247863247863,
+            0.8653846153846154
+          ],
+          "od": 4.5386723279953,
+          "traffic": 0.7834757834757835,
+          "rmse": 1.310705427603288
+        }
+      ]
+    },
+    {
+      "seed": 107,
+      "source": "Ingolstadt",
+      "target": "Arbon",
+      "size": 16,
+      "test": 3,
+      "control": 0.19444444444444445,
+      "scores": [
+        {
+          "name": "Route ridge \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.2015151515151515,
+            0.19166666666666668,
+            0.21136363636363636
+          ],
+          "od": 2.447957206320286,
+          "traffic": 0.2015151515151515,
+          "rmse": 0.5577733510227171
+        },
+        {
+          "name": "Route MLP \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.1803030303030303,
+            0.13762626262626262,
+            0.16616161616161615
+          ],
+          "od": 3.2438047197129993,
+          "traffic": 0.16136363636363638,
+          "rmse": 0.5172935265326569
+        },
+        {
+          "name": "Route GNN \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.19823232323232323,
+            0.19595959595959597,
+            0.20909090909090908
+          ],
+          "od": 2.4265189866224923,
+          "traffic": 0.2010942760942761,
+          "rmse": 0.5560351465286022
+        },
+        {
+          "name": "Graph diffusion \u00b7 Transferred",
+          "capped": 0,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.6388888888888888,
+            "width": 4.412691747728319,
+            "interval_score": 24.777155091944667,
+            "capped_draws": 0
+          },
+          "case_mae": [
+            0.18686868686868688,
+            0.17525252525252524,
+            0.18914141414141414
+          ],
+          "od": 2.46973860098256,
+          "traffic": 0.18375420875420875,
+          "rmse": 0.5272857887619418
+        },
+        {
+          "name": "Route ridge \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.19217171717171716,
+            0.17702020202020202,
+            0.2287878787878788
+          ],
+          "od": 2.048433103463063,
+          "traffic": 0.19932659932659932,
+          "rmse": 0.5640760748177662
+        },
+        {
+          "name": "Route MLP \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.19318181818181818,
+            0.16565656565656567,
+            0.22474747474747475
+          ],
+          "od": 1.9915263255437214,
+          "traffic": 0.19452861952861955,
+          "rmse": 0.5499464314286233
+        },
+        {
+          "name": "Route GNN \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": null,
+          "case_mae": [
+            0.20959595959595959,
+            0.15404040404040403,
+            0.2106060606060606
+          ],
+          "od": 2.086273526151975,
+          "traffic": 0.1914141414141414,
+          "rmse": 0.5354440556214409
+        },
+        {
+          "name": "Graph diffusion \u00b7 Target fit",
+          "capped": 0,
+          "uncertainty": {
+            "draws": 64,
+            "coverage": 0.8888888888888888,
+            "width": 6.493122820866603,
+            "interval_score": 8.511779667416382,
+            "capped_draws": 0
+          },
+          "case_mae": [
+            0.19166666666666668,
+            0.1638888888888889,
+            0.22247474747474746
+          ],
+          "od": 1.8970456884966955,
+          "traffic": 0.19267676767676767,
+          "rmse": 0.548260180561406
+        }
+      ]
+    }
+  ]
+}

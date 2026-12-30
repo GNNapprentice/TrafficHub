@@ -132,6 +132,7 @@ def run_one(s, trips, blocked, start, end):
         {
             "requested": len(trips),
             "completed": len(completed),
+            "p90": round(float(np.percentile(completed, 90)), 2) if completed else None,
             "travel": round(sum(completed) / len(completed), 2) if completed else None,
             "delay": round(loss / len(completed), 2) if completed else None,
         },

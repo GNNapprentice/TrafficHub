@@ -2,9 +2,10 @@
 
 import getpass
 import os
-from pathlib import Path
 import re
 import sys
+import time
+from pathlib import Path
 from uuid import UUID
 
 import httpx
@@ -20,6 +21,21 @@ def pin_cpu():
 
 
 def inspect_owner(url, secret, public):
+    for delay in (2, 4, 8, None):
+        try:
+            return _inspect_owner(url, secret, public)
+        except httpx.HTTPError as err:
+            if delay is None or (
+                isinstance(err, httpx.HTTPStatusError)
+                and err.response.status_code < 500
+                and err.response.status_code not in (408, 429)
+            ):
+                raise
+            print(f"Owner check unavailable. Retrying in {delay}s.", flush=True)
+            time.sleep(delay)
+
+
+def _inspect_owner(url, secret, public):
     if not re.fullmatch(r"https://[a-z0-9-]+\.supabase\.co", url):
         raise ValueError("Use the dedicated project's https://…supabase.co address.")
     if not re.fullmatch(r"sb_publishable_[a-zA-Z0-9_-]+", public) or not re.fullmatch(
@@ -97,7 +113,6 @@ def main():
         )
     from .worker import serve
 
-    print("Owner verified. Keep this terminal open. Ctrl+C stops service.", flush=True)
     serve()
 
 

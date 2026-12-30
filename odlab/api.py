@@ -1,10 +1,8 @@
 import io
-import os
-import time
-from .telemetry import event
-from .compute import backend, remote_fit
 import json
+import os
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -15,11 +13,13 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from . import library
+from .compute import backend, remote_fit
 from .counterfactual import Experiment, experiment
-from .movie import movie, case_movie
+from .movie import case_movie, movie
 from .network import example, osm
 from .simulation import Scenario, available, demand, export, simulate
-from .study import Study, study
+from .study import Study, signature, study
+from .telemetry import event
 
 app = FastAPI()
 app.add_middleware(
@@ -75,7 +75,14 @@ def fresh_case(req: library.Fresh):
 
 @app.post("/api/library")
 def catalog():
-    return library.catalog(runs)
+    with lock:
+        return [
+            row
+            for row in library.catalog(runs)
+            if row["kind"] != "paused"
+            or row["id"] not in jobs
+            or "error" in jobs[row["id"]]
+        ]
 
 
 @app.post("/api/draft")
@@ -88,9 +95,22 @@ def restore(ref: library.Reference):
     return library.read(runs, ref.id)
 
 
+@app.post("/api/compare")
+def saved_comparison(request: library.Comparison):
+    return library.save_comparison(runs, request)
+
+
+@app.post("/api/comparisons")
+def comparisons():
+    return library.saved_views(runs)
+
+
 @app.post("/api/transfer")
 def transfer(pair: library.Pair):
-    return library.transfer(runs, pair)
+    with lock:
+        if any("done" not in j and "error" not in j for j in jobs.values()):
+            raise HTTPException(409, "Wait for the active study before transferring.")
+        return library.transfer(runs, pair)
 
 
 @app.post("/api/crop")
@@ -162,6 +182,7 @@ def work(key, s, compute="cpu"):
             progress,
             cache=runs / "datasets" / key,
             on_epoch=epoch,
+            recover=compute == "cpu",
             fit=remote_fit if compute == "modal" else None,
         )
         result["compute"] = compute
@@ -194,6 +215,28 @@ def launch(s: Study):
         jobs[key] = {"progress": 0, "message": "Starting"}
         pool.submit(work, key, s, compute)
         return {"id": key}
+
+
+@app.post("/api/study/{key}/resume")
+def resume(key: uuid.UUID):
+    with lock:
+        if any("done" not in j and "error" not in j for j in jobs.values()):
+            raise HTTPException(409, "A study is already running.")
+        folder = runs / "datasets" / key.hex
+        marker = folder / "resume.json"
+        if (runs / (key.hex + ".json")).exists():
+            raise HTTPException(409, "Study already complete.")
+        if not marker.is_file():
+            raise HTTPException(404, "No CPU recovery point.")
+        try:
+            settings = Study.model_validate_json((folder / "settings.json").read_text())
+            if json.loads(marker.read_text())["signature"] != signature(settings):
+                raise ValueError
+        except (OSError, ValueError, KeyError, TypeError):
+            raise HTTPException(409, "Recovery settings missing or changed.") from None
+        jobs[key.hex] = {"progress": 0, "message": "Restoring CPU study"}
+        pool.submit(work, key.hex, settings, "cpu")
+        return {"id": key.hex, "settings": settings}
 
 
 @app.get("/api/study/{key}")

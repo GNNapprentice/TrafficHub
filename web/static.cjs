@@ -37,3 +37,7 @@ fs.writeFileSync(
     () => "<head><script>" + cloud + "window.pilot=" + data + "</script>",
   ),
 );
+
+// Offer a directly linkable, self-contained evaluation alongside the console.
+require("node:child_process").execFileSync(process.execPath, ["report.mjs"]);
+fs.copyFileSync("../demo/Paired-replay.html", "dist/replay.html");

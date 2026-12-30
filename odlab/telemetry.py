@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+
 import httpx
 
 
@@ -33,5 +34,8 @@ def event(name, **fields):
                 ]
             },
         ).raise_for_status()
-    except httpx.HTTPError:
-        print("Telemetry delivery failed", flush=True)
+    except httpx.HTTPError as err:
+        reason = type(err).__name__
+        if isinstance(err, httpx.HTTPStatusError):
+            reason = f"HTTP {err.response.status_code}"
+        print(f"Grafana delivery failed ({reason}). Worker continues.", flush=True)

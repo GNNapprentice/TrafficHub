@@ -55,3 +55,16 @@ test("shortcut can hurt or help depending on demand", () => {
   assert.equal(braess(6000).shortcut, 3000);
   assert.equal(braess(10000).after, 95);
 });
+
+import { adjustRoad } from "./src/impact.ts";
+test("speed and lane edits preserve the baseline and reverse direction", () => {
+  const widened = adjustRoad(base, [0, 1], true, "Set lanes", 3);
+  assert.deepEqual(widened.lanes, { "0:1": 3, "1:0": 3 });
+  const slow = adjustRoad(widened, [0, 1], false, "Speed limit", 18);
+  assert.equal(slow.roads[0][2], 5);
+  assert.equal(slow.roads[1][2], 10);
+  assert.equal(base.roads[0][2], 10);
+  assert.equal(base.lanes, undefined);
+  assert.throws(() => adjustRoad(base, [0, 1], true, "Set lanes", 1.2));
+  assert.throws(() => adjustRoad(base, [0, 3], true, "Speed limit", 30));
+});

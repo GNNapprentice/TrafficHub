@@ -901,3 +901,327 @@ summary {
 .matrix {
   overflow-x: auto;
 }
+
+.status[data-worker] {
+  color: var(--muted);
+}
+.status[data-worker]::before {
+  background: currentColor;
+}
+.status[data-worker="Running"],
+.status[data-worker="Replied"] {
+  color: #157467;
+}
+.status[data-worker="Waiting"],
+.status[data-worker="Reconnecting"] {
+  color: #865908;
+}
+.status[data-worker="No reply"],
+.status[data-worker="Access error"] {
+  color: var(--red);
+}
+
+.trainingOptions,
+.recovery {
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.recovery {
+  background: #eef6f2;
+  border-color: #bcd9ce;
+}
+.trainingOptions > small,
+.recovery > small {
+  font:
+    11px ui-monospace,
+    Menlo,
+    monospace;
+  letter-spacing: 0.06em;
+  color: #157467;
+}
+.trainingOptions input[type="number"] {
+  width: 100px;
+  max-width: 44%;
+}
+.compareRuns select {
+  max-width: 65%;
+}
+.compareRuns .studyList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+  gap: 8px;
+  margin: 16px 0;
+  max-height: 280px;
+  overflow: auto;
+}
+.studyList label {
+  justify-content: flex-start;
+  gap: 12px;
+  border: 1px solid var(--line);
+  padding: 12px;
+  margin: 0;
+  border-radius: 6px;
+  line-height: 1.55;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.studyList label:has(:checked) {
+  border-color: #157467;
+  background: #f0f8f5;
+}
+.studyList small {
+  color: var(--muted);
+}
+.studyBar {
+  display: grid;
+  grid-template-columns: minmax(125px, 38%) 1fr 64px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+  font-size: 13px;
+}
+.studyBar i {
+  height: 8px;
+  border-radius: 2px;
+}
+.studyBar b {
+  text-align: right;
+  font:
+    12px ui-monospace,
+    monospace;
+}
+.transferReport {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 20px 0;
+  background: #fdfdfb;
+}
+.transferReport .bar {
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.fitKey {
+  display: flex;
+  gap: 16px;
+  font-size: 12px;
+}
+.fitKey span:before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  background: #146e61;
+  margin-right: 6px;
+  border-radius: 2px;
+}
+.fitKey span + span:before,
+.pairedFit > div + div > div + div i {
+  background: #738eaf;
+}
+.pairedFit {
+  display: grid;
+  grid-template-columns: minmax(114px, 24%) 1fr;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  font-size: 13px;
+  align-items: center;
+}
+.pairedFit small {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+}
+.pairedFit > div + div > div {
+  display: grid;
+  grid-template-columns: 1fr 62px;
+  text-align: right;
+  align-items: center;
+  font:
+    12px ui-monospace,
+    monospace;
+  margin: 3px 0;
+}
+.pairedFit i {
+  display: block;
+  height: 8px;
+  background: #146e61;
+  border-radius: 2px;
+}
+.transferReport {
+  overflow-x: auto;
+}
+
+.validationCheck {
+  padding: 14px 16px;
+  background: #f1f5f4;
+  border-left: 3px solid #146e61;
+  overflow-x: auto;
+}
+.validationCheck summary {
+  font-size: 14px;
+  font-weight: 500;
+}
+.validationCheck th,
+.transferReport th {
+  padding-right: 6px;
+}
+.sweep,
+.pairLab {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  margin: 18px 0;
+  background: #fcfcfa;
+}
+.sweep input {
+  width: 48%;
+  min-width: 0;
+}
+.sweep small,
+.pairLab .eyebrow {
+  font:
+    11px ui-monospace,
+    monospace;
+  letter-spacing: 0.06em;
+}
+.pairLab h3 {
+  margin: 6px 0 10px;
+}
+.pairLab details,
+.pairedPilot {
+  padding: 14px 0;
+  margin-bottom: 18px;
+  border-block: 1px solid var(--line);
+}
+.pairLab summary,
+.pairedPilot summary {
+  font-size: 14px;
+  font-weight: 500;
+}
+.pairSelect,
+.pairStats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 12px;
+}
+.pairSelect label {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  min-width: 0;
+}
+.pairSelect select {
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+}
+.pairStats > div {
+  background: #eff4f1;
+  color: #416158;
+  font-size: 12px;
+  padding: 12px;
+  border-radius: 6px;
+}
+.pairStats b {
+  display: block;
+  margin-top: 6px;
+  color: #143a30;
+  font:
+    14px ui-monospace,
+    monospace;
+}
+.caseBars {
+  display: grid;
+  overflow-x: auto;
+  background: linear-gradient(
+    transparent 55px,
+    #91a29a 55px 56px,
+    transparent 56px
+  );
+}
+.caseBars > div {
+  position: relative;
+  height: 136px;
+}
+.caseBars i {
+  position: absolute;
+  left: 18%;
+  width: 64%;
+  border-radius: 2px;
+}
+.caseBars span {
+  position: absolute;
+  bottom: 2px;
+  width: 100%;
+  text-align: center;
+  color: var(--muted);
+  font:
+    11px ui-monospace,
+    monospace;
+}
+.caseBars > div:hover {
+  background: #63898712;
+}
+.gridScroll {
+  overflow-x: auto;
+}
+.gridScroll table {
+  font:
+    12px ui-monospace,
+    monospace;
+  width: 100%;
+  border-spacing: 4px;
+}
+.gridScroll th {
+  white-space: nowrap;
+  padding: 5px;
+}
+.gridScroll button {
+  width: 100%;
+  justify-content: center;
+  font:
+    13px ui-monospace,
+    monospace;
+  padding: 10px;
+  border: 0;
+}
+.gridScroll button[aria-pressed="true"] {
+  outline: 2px solid #bb421f;
+  outline-offset: 1px;
+}
+.transportPlot {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.transportPlot .bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.transportPlot svg {
+  display: block;
+  width: 100%;
+  margin: 12px auto;
+  max-width: 740px;
+}
+.transportScores {
+  overflow-x: auto;
+  margin: 18px 0;
+}
+.transportScores caption {
+  text-align: left;
+  padding-bottom: 12px;
+}
+.transportScores table {
+  min-width: 390px;
+}
+.transportScores tr[aria-current="true"] {
+  background: #15746714;
+  color: #146e61;
+}
+.pairLab select {
+  max-width: 100%;
+}
