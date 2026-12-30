@@ -12,9 +12,13 @@ def design(network, edges):
             for u, v, speed in network.roads
         ]
     )
-    return np.array(
-        [[travel[e] if e in p else 0 for p in network.paths()] for e in edges]
-    )
+    indices = {edge: row for row, edge in enumerate(edges)}
+    matrix = np.zeros((len(edges), network.pairs))
+    for column, path in enumerate(network.paths()):
+        for edge in path:
+            if edge in indices:
+                matrix[indices[edge], column] = travel[edge]
+    return matrix
 
 
 def features(network, edges, x, step):

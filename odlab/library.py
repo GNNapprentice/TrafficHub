@@ -113,7 +113,7 @@ def transfer(root, pair):
             with np.load(path, allow_pickle=False) as f:
                 if not np.array_equal(edges, f["edges"]):
                     raise ValueError("Cached road layout differs.")
-                xs.append(f["snapshots"])
+                xs.append(f["snapshots"][5 // s.clock - 1 :: 5 // s.clock])
                 ys.append(f["demand"])
                 seeds.append(int(f["seed"]))
         x = np.asarray(xs)
@@ -184,13 +184,15 @@ def fresh(root, req):
         raise ValueError("Choose a neural model.")
     if req.seed in saved["seeds"]:
         raise ValueError("Select a new seed outside the study.")
-    s = Study(**saved["settings"]).model_copy(update={"cadence": 5})
+    s = Study(**saved["settings"])
+    clock = s.clock
+    s = s.model_copy(update={"cadence": clock})
     edges = saved["edges"]
     y = demand(s, req.seed, s.demand)
     with TemporaryDirectory() as d:
         x = simulate(s, list(s.network.paths()), y, req.seed, Path(d))[:, edges]
     with np.load(folder / f"norm-{step}-{size}.npz", allow_pickle=False) as f:
-        obs = (x[step // 5 - 1 :: step // 5] - f["mu"]) / f["scale"]
+        obs = (x[step // clock - 1 :: step // clock] - f["mu"]) / f["scale"]
     weights = torch.load(
         folder / f"{name}-{step}-{size}.pt", map_location="cpu", weights_only=True
     )
@@ -216,7 +218,7 @@ def fresh(root, req):
         "edges": edges,
         "rows": [{"estimates": estimated}],
     }
-    r = evaluate(payload, s, [x])
+    r = evaluate(payload, s, [x[5 // clock - 1 :: 5 // clock]])
     return {
         "seed": req.seed,
         "observed": y.tolist(),

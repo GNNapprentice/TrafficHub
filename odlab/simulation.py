@@ -9,20 +9,30 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .network import Network
 
 
 class Scenario(BaseModel, extra="forbid"):
     network: Network
-    reroute: Literal[0, 15, 30, 60] = 0
+    reroute: int = Field(default=0, ge=0, le=3600)
     trucks: int = Field(default=0, ge=0, le=100)
     engine: Literal["Free flow", "Micro", "Meso"] = "Free flow"
     seed: int = Field(default=42, ge=0, le=10000000)
-    demand: int = Field(default=180, ge=20, le=600)
-    horizon: Literal[300, 600, 1200] = 600
-    cadence: Literal[5, 10, 15, 30, 60] = 15
+    demand: int = Field(default=180, ge=1, le=2000)
+    horizon: int = Field(default=600, ge=60, le=3600)
+    cadence: int = Field(default=15, ge=1, le=3600)
+
+    @model_validator(mode="after")
+    def validate_frames(self):
+        if self.cadence > self.horizon:
+            raise ValueError("Snapshot interval cannot exceed duration.")
+        if (self.horizon // self.cadence) * len(self.network.roads) > 4000000:
+            raise ValueError(
+                "Over 4 million link observations. Increase interval or reduce duration or crop."
+            )
+        return self
 
 
 def available():
@@ -34,7 +44,7 @@ def demand(s, seed, total=None):
     size = (
         total
         if total is not None
-        else int(rng.integers(s.demand // 2, s.demand * 3 // 2 + 1))
+        else int(rng.integers(max(1, s.demand // 2), s.demand * 3 // 2 + 1))
     )
     return rng.multinomial(size, rng.dirichlet(np.ones(s.network.pairs) * 1.5))
 

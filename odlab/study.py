@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from math import gcd
 
 import numpy as np
 import torch
@@ -18,9 +18,14 @@ torch.set_num_threads(2)
 
 class Study(Scenario):
     project: str = Field(default="", max_length=80)
-    size: Literal[16, 32, 64, 128, 256] = 64
-    test: int = Field(default=16, ge=4, le=64)
+    size: int = Field(default=64, ge=4, le=512)
+    test: int = Field(default=16, ge=1, le=64)
     neural: bool = False
+
+    @property
+    def clock(self):
+        # Finest common timeline needed for input and replay comparisons.
+        return gcd(5, self.cadence)
 
 
 def adjacency(network, edges):
@@ -152,15 +157,15 @@ def study(
         if s.reroute
         else sorted({i for path in paths for i in path})
     )
-    if s.reroute and len(active) > 200:
+    if len(active) > 512:
         raise ValueError(
-            "Rerouting studies cover every link. Use up to 200 links or select fixed routes."
+            "Study exceeds 512 observed links. Select closer zones or use fixed routing."
         )
-    if not s.reroute and len(active) > 140:
+    if (s.size + s.test) * (s.horizon // s.clock) * len(active) > 16000000:
         raise ValueError(
-            "Select closer zones for this pilot (140 active links maximum)."
+            "Study exceeds 16 million cached link counts. Reduce duration, sample size or observed links, or use a multiple of 5 seconds."
         )
-    base = s.model_copy(update={"cadence": 5})
+    base = s.model_copy(update={"cadence": s.clock})
     n = s.size + s.test
     x, y = [], []
     seeds = (
@@ -213,7 +218,7 @@ def study(
     ]
     for i, (step, size) in enumerate(cells):
         progress(0.45 + 0.25 * i / len(cells), f"Fitting {size} runs · {step}s")
-        obs = x[: s.test + size, step // 5 - 1 :: step // 5]
+        obs = x[: s.test + size, step // s.clock - 1 :: step // s.clock]
         train = obs[s.test :]
         truth = y[s.test : s.test + size]
         mu = train.mean(0)
@@ -286,5 +291,8 @@ def study(
         edges=active,
     )
     return evaluate(
-        result, s, x[: s.test], lambda f, msg: progress(0.70 + 0.29 * f, msg)
+        result,
+        s,
+        x[: s.test, 5 // s.clock - 1 :: 5 // s.clock],
+        lambda f, msg: progress(0.70 + 0.29 * f, msg),
     )

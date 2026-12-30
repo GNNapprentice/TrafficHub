@@ -7,13 +7,16 @@ import networkx as nx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+MAX_ZONES = 26
+
+
 class Network(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False, extra="forbid")
-    points: list[tuple[float, float]] = Field(min_length=4, max_length=800)
-    roads: list[tuple[int, int, float]] = Field(min_length=4, max_length=1600)
-    zones: list[int] = Field(min_length=2, max_length=8)
-    lanes: dict[str, int] = Field(default_factory=dict, max_length=1600)
-    signals: list[int] = Field(default_factory=list, max_length=800)
+    points: list[tuple[float, float]] = Field(min_length=2, max_length=4000)
+    roads: list[tuple[int, int, float]] = Field(min_length=2, max_length=10000)
+    zones: list[int] = Field(min_length=2, max_length=MAX_ZONES)
+    lanes: dict[str, int] = Field(default_factory=dict, max_length=10000)
+    signals: list[int] = Field(default_factory=list, max_length=4000)
     source: str = Field(max_length=100)
     bounds: tuple[float, float, float, float] | None = None
 
@@ -33,12 +36,13 @@ class Network(BaseModel):
             ):
                 raise ValueError("Invalid road geometry or speed.")
         if not set(self.signals) <= nodes or any(
-            v not in range(1, 7) for v in self.lanes.values()
+            v not in range(1, 13) for v in self.lanes.values()
         ):
             raise ValueError("Invalid signal or lane count.")
         graph = self.graph()
-        if graph.size() != len(self.roads) or any(
-            not nx.has_path(graph, a, b) for a, b in permutations(self.zones, 2)
+        if graph.size() != len(self.roads) or not any(
+            set(self.zones) <= component
+            for component in nx.strongly_connected_components(graph)
         ):
             raise ValueError("Zones must be mutually reachable on distinct roads.")
         return self
@@ -157,15 +161,15 @@ def osm(data, bounds):
             if direction not in ["yes", "true", "1"]:
                 g.add_edge(b, a, v=speed[kind])
     core = sorted(max(nx.strongly_connected_components(g), key=len, default=[]))
-    if len(core) < 4:
+    if len(core) < 2:
         raise ValueError("No connected road loop. Widen the crop or move inland.")
-    if len(core) > 800:
-        raise ValueError("More than 800 connected nodes. Reduce the crop.")
+    if len(core) > 4000:
+        raise ValueError("More than 4000 connected nodes. Reduce the crop.")
     idx = {n: i for i, n in enumerate(core)}
     pts = [g.nodes[n]["point"] for n in core]
     roads = [(idx[a], idx[b], v) for a, b, v in g.subgraph(core).edges(data="v")]
     zones = [0]
-    while len(zones) < 4:
+    while len(zones) < min(4, len(core)):
         zones.append(
             max(
                 range(len(core)),

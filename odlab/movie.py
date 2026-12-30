@@ -33,7 +33,7 @@ def movie(s, y, seed, step=1, expected=None):
             if node.tag != "timestep":
                 continue
             t = int(float(node.get("time")))
-            if not t:
+            if not t or t > s.horizon:
                 continue
             frame = []
             for v in node.findall("vehicle"):

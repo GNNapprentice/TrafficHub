@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
+from .network import MAX_ZONES
 from .simulation import simulate
 
 
@@ -12,7 +13,7 @@ def integer_od(values):
     """Largest remainders preserve the rounded predicted total without using truth."""
     y = np.asarray(values, dtype=float)
     if (
-        y.shape not in {(n * (n - 1),) for n in range(2, 9)}
+        y.shape not in {(n * (n - 1),) for n in range(2, MAX_ZONES + 1)}
         or not np.isfinite(y).all()
         or (y < 0).any()
     ):
