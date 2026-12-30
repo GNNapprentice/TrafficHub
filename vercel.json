@@ -1,6 +1,6 @@
 {
   "framework": null,
-  "installCommand": "if [ ! -d web ]; then cat TrafficHub.tar.gz.* | tar xzf -; fi && cd web && npm ci",
+  "installCommand": "cd web && npm ci",
   "buildCommand": "cd web && npm run build && node static.cjs",
   "outputDirectory": "web/dist"
 }

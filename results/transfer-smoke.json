@@ -1,0 +1,42 @@
+{
+  "size": 16,
+  "test": 4,
+  "control": 0.22261363636363635,
+  "scores": [
+    {
+      "name": "Transferred",
+      "od": 4.8169513431983315,
+      "traffic": 0.21223484848484847,
+      "rmse": 0.5791516784631352
+    },
+    {
+      "name": "Target fit",
+      "od": 3.904442077823274,
+      "traffic": 0.2378409090909091,
+      "rmse": 0.6287614087163025
+    }
+  ],
+  "source": "Westbank synthetic",
+  "sourceZones": [
+    8,
+    42,
+    39
+  ],
+  "target": "Arbon",
+  "targetZones": [
+    33,
+    168,
+    217,
+    225
+  ],
+  "seed": 57,
+  "model": "Route ridge",
+  "engine": "Micro",
+  "horizonSeconds": 300,
+  "cadenceSeconds": 5,
+  "centerDemand": 100,
+  "trafficUnits": "vehicles per active directed link per snapshot",
+  "odUnits": "requested trips per off-diagonal pair",
+  "controlMetric": "True OD rerun traffic MAE",
+  "purpose": "Integration check only"
+}
