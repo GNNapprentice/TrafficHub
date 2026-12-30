@@ -74,7 +74,7 @@ const colors = [
   "#927310",
   "#264954",
 ];
-const letters = "ABCDEFGH";
+const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const connection = (
   window as Window & { odCloud?: { url: string; key: string } }
 ).odCloud;
@@ -629,9 +629,12 @@ function Matrix({
   max: number;
 }) {
   let k = 0;
-  const letters = "ABCDEFGH".slice(0, Math.ceil(Math.sqrt(data.length)));
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".slice(
+    0,
+    Math.ceil(Math.sqrt(data.length)),
+  );
   return (
-    <div className="matrix">
+    <div className="matrix" style={{ overflowX: "auto", minWidth: 0 }}>
       <h3>{title}</h3>
       <div
         className="cells"
@@ -1279,7 +1282,12 @@ type Saved = {
   size: number;
   zones: number;
 };
-type SavedConfig = Config & { size: number; neural: boolean; project?: string };
+type SavedConfig = Config & {
+  size: number;
+  test?: number;
+  neural: boolean;
+  project?: string;
+};
 function SavedTransfer({ items }: { items: Saved[] }) {
   const [source, setSource] = useState(""),
     [target, setTarget] = useState(""),
@@ -2099,7 +2107,7 @@ function Counterfactual({
     [kind, mode] = useState("Close road"),
     [stack, changes] = useState<Intervention[]>([]),
     [start, from] = useState(Math.floor(cfg.horizon / 4)),
-    [end, until] = useState(cfg.horizon / 2),
+    [end, until] = useState(Math.floor(cfg.horizon / 2)),
     [extra, shock] = useState(0),
     [transfer, assess] = useState(false),
     [report, showReport] = useState<Evidence>(),
@@ -2305,7 +2313,7 @@ function Counterfactual({
                   {cfg.cadence}s
                 </text>
                 <text x="699" y="184" textAnchor="end">
-                  {cfg.horizon}s
+                  {row.a.length * cfg.cadence}s
                 </text>
               </svg>
               <input
@@ -2682,6 +2690,7 @@ function App() {
     [playing, play] = useState(false);
   const [neural, deep] = useState(true),
     [size, count] = useState(64),
+    [test, setTest] = useState(16),
     [result, save] = useState<Result>(),
     [job, track] = useState(""),
     [history, hist] = useState<string[]>([]);
@@ -2771,7 +2780,7 @@ function App() {
     try {
       await api("draft", {
         name: project.trim() || net.source,
-        settings: { ...cfg, size, neural },
+        settings: { ...cfg, size, test, neural },
       });
       note("Saved a new revision.");
       await refresh();
@@ -2803,6 +2812,7 @@ function App() {
       reroute,
     });
     count(settings.size);
+    setTest(settings.test ?? 16);
     deep(settings.neural);
     nameProject(name);
     setEdge(0);
@@ -2844,6 +2854,11 @@ function App() {
     note("");
   }
   async function action(path: string) {
+    for (const input of document.querySelectorAll<HTMLInputElement>(
+      "input[type=number]",
+    )) {
+      if (input.getClientRects().length && !input.reportValidity()) return;
+    }
     lock(true);
     note("");
     try {
@@ -2854,7 +2869,7 @@ function App() {
       const v = await api(
         path,
         path === "study"
-          ? { ...cfg, size, neural, project: project.trim() }
+          ? { ...cfg, size, test, neural, project: project.trim() }
           : cfg,
       );
       if (path === "export") download(v, "TrafficHub.zip");
@@ -3260,7 +3275,10 @@ function App() {
                     </label>
                     <label>
                       Lanes
-                      <select
+                      <input
+                        type="number"
+                        min="1"
+                        max="12"
                         value={net.lanes?.[link] ?? 1}
                         onChange={(e) =>
                           change({
@@ -3270,11 +3288,7 @@ function App() {
                             },
                           })
                         }
-                      >
-                        {[1, 2, 3, 4, 5, 6].map((n) => (
-                          <option key={n}>{n}</option>
-                        ))}
-                      </select>
+                      />
                     </label>
                     <label>
                       Signal · junction {road[1]}
@@ -3315,7 +3329,8 @@ function App() {
                     <button
                       disabled={
                         crop ||
-                        net.zones.length >= Math.min(net.points.length, 8)
+                        net.zones.length >=
+                          Math.min(net.points.length, letters.length)
                       }
                       onClick={() => {
                         setEditing(false);
@@ -3390,57 +3405,63 @@ function App() {
                   {cfg.engine !== "Free flow" && (
                     <>
                       <label>
-                        Truck share · {cfg.trucks ?? 0}%
+                        Truck share (%)
                         <input
-                          type="range"
+                          type="number"
                           min={0}
                           max={100}
-                          step={5}
                           value={cfg.trucks ?? 0}
                           onChange={(e) => change({ trucks: +e.target.value })}
                         />
                       </label>
                       <label>
-                        Routing
-                        <select
+                        Reroute interval (s)
+                        <input
+                          type="number"
+                          min={0}
+                          max={3600}
                           value={cfg.reroute ?? 0}
                           onChange={(e) => change({ reroute: +e.target.value })}
-                        >
-                          <option value={0}>Fixed</option>
-                          {[15, 30, 60].map((v) => (
-                            <option key={v} value={v}>
-                              Recheck every {v}s
-                            </option>
-                          ))}
-                        </select>
+                        />
                       </label>
+                      <p>Enter 0 for fixed routes.</p>
                       {!!cfg.reroute && (
                         <p>
-                          Adaptive route studies measure all links (200
+                          Adaptive route studies measure all links (512
                           maximum). Route features remain nominal. Temporary
                           incidents require fixed routing.
                         </p>
                       )}
                     </>
                   )}
-                  {(["horizon", "cadence"] as const).map((k) => (
-                    <label key={k}>
-                      {k === "horizon" ? "Duration" : "Snapshot interval"}
-                      <select
-                        value={cfg[k]}
-                        onChange={(e) => change({ [k]: +e.target.value })}
-                      >
-                        {(k === "horizon"
-                          ? [300, 600, 1200]
-                          : [5, 10, 15, 30, 60]
-                        ).map((n) => (
-                          <option key={n} value={n}>
-                            {n}s
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ))}
+                  <label>
+                    Duration (s)
+                    <input
+                      type="number"
+                      min={60}
+                      max={3600}
+                      value={cfg.horizon}
+                      onChange={(e) => change({ horizon: +e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Snapshot interval (s)
+                    <input
+                      type="number"
+                      min={1}
+                      max={cfg.horizon}
+                      value={cfg.cadence}
+                      onChange={(e) => change({ cadence: +e.target.value })}
+                    />
+                  </label>
+                  <p>
+                    {cfg.cadence > 0 && cfg.cadence <= cfg.horizon
+                      ? Math.floor(cfg.horizon / cfg.cadence) +
+                        " snapshots · last at " +
+                        Math.floor(cfg.horizon / cfg.cadence) * cfg.cadence +
+                        "s"
+                      : "Choose an interval within the simulation."}
+                  </p>
                   <label>
                     Seed
                     <input
@@ -3453,16 +3474,15 @@ function App() {
                   </label>
                   <label>
                     {tab === 2 ? "Center demand" : "Requested trips"}
-                    <b>{cfg.demand}</b>
+                    <input
+                      aria-label="Demand"
+                      type="number"
+                      min={1}
+                      max={2000}
+                      value={cfg.demand}
+                      onChange={(e) => change({ demand: +e.target.value })}
+                    />
                   </label>
-                  <input
-                    aria-label="Demand"
-                    type="range"
-                    min={20}
-                    max={600}
-                    value={cfg.demand}
-                    onChange={(e) => change({ demand: +e.target.value })}
-                  />
                   {tab === 1 ? (
                     <>
                       <button
@@ -3484,15 +3504,24 @@ function App() {
                   ) : (
                     <>
                       <label>
-                        Train size
-                        <select
+                        Training cases
+                        <input
+                          type="number"
+                          min={4}
+                          max={512}
                           value={size}
                           onChange={(e) => count(+e.target.value)}
-                        >
-                          {[16, 32, 64, 128, 256].map((n) => (
-                            <option key={n}>{n}</option>
-                          ))}
-                        </select>
+                        />
+                      </label>
+                      <label>
+                        Held-out cases
+                        <input
+                          type="number"
+                          min={1}
+                          max={64}
+                          value={test}
+                          onChange={(e) => setTest(+e.target.value)}
+                        />
                       </label>
                       <label>
                         ST-GNN + diffusion
@@ -3503,10 +3532,10 @@ function App() {
                         />
                       </label>
                       <p>
-                        Compare n = {size / 2} and {size} at the selected
-                        cadence plus 5s and 60s. Demand varies ±50%. 16 held-out
-                        cases. Each point estimate runs through the selected
-                        engine again. Mean and ridge included.
+                        Compare n = {Math.floor(size / 2)} and {size} at the
+                        selected cadence plus 5s and 60s. Demand varies ±50%.{" "}
+                        {test} held-out cases. Each point estimate runs through
+                        the selected engine again. Mean and ridge included.
                       </p>
                       <button
                         className="primary wide"

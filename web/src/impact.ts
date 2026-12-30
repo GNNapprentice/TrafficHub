@@ -38,8 +38,8 @@ export function edit(
   const roads = bridge
     ? [...net.roads, ...links.map((link) => [...link, speed / 3.6])]
     : net.roads.filter((r) => !matches(r));
-  if (roads.length < 4 || roads.length > 1600)
-    throw Error("Keep between 4 and 1,600 directed links.");
+  if (roads.length < 2 || roads.length > 10000)
+    throw Error("Keep between 2 and 10,000 directed links.");
   return { ...net, roads };
 }
 export function compare(base: Net, changed: Net, x: number[][], y: number[][]) {
