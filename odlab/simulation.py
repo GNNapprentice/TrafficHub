@@ -1,3 +1,4 @@
+import os
 import json
 import math
 import shutil
@@ -167,7 +168,14 @@ def write_project(root, s, paths, trips, seed, y):
 
 
 def execute(root, *args):
-    p = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=60)
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("SUPABASE_", "GRAFANA_LOKI_", "MODAL_", "ODLAB_OWNER_"))
+    }
+    p = subprocess.run(
+        args, cwd=root, capture_output=True, text=True, timeout=60, env=env
+    )
     if p.returncode:
         raise ValueError(p.stderr[-500:] or "SUMO command failed.")
     return p.stdout
