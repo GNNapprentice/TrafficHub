@@ -1,0 +1,47 @@
+name: TrafficHub
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unpack:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == 'a1964b70150f6d2e6ddbe4f7a7bce745d32617aa'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish initial source tree
+        run: |
+          set -eu
+          cat TrafficHub.tar.gz.aa TrafficHub.tar.gz.ab TrafficHub.tar.gz.ac > /tmp/traffic.tar.gz
+          echo 'cf33902da367319d9d5aad9e10194307595dd4bb2fba834bbd20630df5f655a8  /tmp/traffic.tar.gz' | sha256sum -c -
+          tar xzf /tmp/traffic.tar.gz
+          git rm TrafficHub.tar.gz.aa TrafficHub.tar.gz.ab TrafficHub.tar.gz.ac
+          sed -i 's/if .*fi && cd web/cd web/' vercel.json
+          git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Expand verified TrafficHub source tree'
+          git push origin HEAD:main
+  check:
+    needs: unpack
+    if: always() && needs.unpack.result != 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.unpack.result == 'success' && 'main' || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q
+      - run: cd web && npm ci && node --test impact.test.mjs && npm run build
+      - run: python viewer.py && cd web && node render-test.cjs && node static.cjs
